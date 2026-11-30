@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/diamondburned/gotk4-adwaita/pkg/adw"
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
@@ -15,6 +17,7 @@ import (
 	"github.com/dervishixhoni/PreyonSilentClawTKL/internal/control"
 	"github.com/dervishixhoni/PreyonSilentClawTKL/internal/kb"
 	"github.com/dervishixhoni/PreyonSilentClawTKL/internal/screen"
+	"github.com/dervishixhoni/PreyonSilentClawTKL/internal/state"
 )
 
 type screenPage struct {
@@ -49,7 +52,7 @@ func newScreenPage(w *window) gtk.Widgetter {
 	p.fileRow.SetSubtitle("None chosen")
 	choose := gtk.NewButtonWithLabel("Choose…")
 	choose.SetVAlign(gtk.AlignCenter)
-	choose.ConnectClicked(p.chooseFile)
+	choose.ConnectClicked(func() { p.chooseFile(choose) })
 	p.fileRow.AddSuffix(choose)
 	img.Add(p.fileRow)
 	page.Add(img)
@@ -113,6 +116,8 @@ func newScreenPage(w *window) gtk.Widgetter {
 	actions.Add(btns)
 	page.Add(actions)
 
+	p.restore()
+
 	w.onStatus = append(w.onStatus, func(control.Status) { p.updateUpload() })
 	w.onBusy = append(w.onBusy, func(bool) { p.updateUpload() })
 	p.updateUpload()
@@ -128,6 +133,32 @@ func newScreenPage(w *window) gtk.Widgetter {
 	return page
 }
 
+// restore loads the image and options used last time, if the file still exists.
+func (p *screenPage) restore() {
+	st, err := p.w.ctrl.State()
+	if err != nil {
+		return
+	}
+	sc := st.Screen
+	if i := slices.Index(fitModes, sc.Fit); i >= 0 {
+		p.fit.SetSelected(uint(i))
+	}
+	p.fps.SetValue(sc.FPS)
+	if sc.MaxFrames > 0 {
+		p.maxFrames.SetValue(float64(sc.MaxFrames))
+	}
+	if sc.Path == "" {
+		return
+	}
+	if _, err := os.Stat(sc.Path); err != nil {
+		p.fileRow.SetSubtitle("None chosen (" + filepath.Base(sc.Path) + " no longer exists)")
+		return
+	}
+	p.path = sc.Path
+	p.fileRow.SetSubtitle(filepath.Base(p.path))
+	p.refresh()
+}
+
 func (p *screenPage) updateUpload() {
 	ok := p.w.ready() && p.w.status.Mode == kb.Wired && p.prepared != nil
 	p.upload.SetSensitive(ok)
@@ -139,7 +170,12 @@ func (p *screenPage) updateUpload() {
 	}
 }
 
-func (p *screenPage) chooseFile() {
+// chooseFile opens the file dialog. On GNOME the dialog is Files (Nautilus)
+// started through the desktop portal, which can take a few seconds to
+// appear, so the button shows that it is working until the dialog closes.
+func (p *screenPage) chooseFile(btn *gtk.Button) {
+	btn.SetSensitive(false)
+	btn.SetLabel("Opening…")
 	dlg := gtk.NewFileDialog()
 	dlg.SetTitle("Choose an Image")
 	filter := gtk.NewFileFilter()
@@ -149,6 +185,8 @@ func (p *screenPage) chooseFile() {
 	}
 	dlg.SetDefaultFilter(filter)
 	dlg.Open(context.Background(), &p.w.win.Window, func(res gio.AsyncResulter) {
+		btn.SetSensitive(true)
+		btn.SetLabel("Choose…")
 		f, err := dlg.OpenFinish(res)
 		if err != nil || f == nil {
 			return // dismissed
@@ -176,6 +214,9 @@ func (p *screenPage) refresh() {
 	p.gen++
 	gen, path, opts := p.gen, p.path, p.options()
 	p.info.SetText("Loading…")
+	if err := p.w.ctrl.SaveScreen(state.Screen{Path: path, Fit: opts.Fit, FPS: opts.FPS, MaxFrames: opts.MaxFrames}); err != nil {
+		p.w.toast("Cannot remember the image: " + err.Error())
+	}
 	go func() {
 		prep, err := control.PrepareScreen(path, opts)
 		var textures []*gdk.MemoryTexture

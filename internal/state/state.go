@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/dervishixhoni/PreyonSilentClawTKL/internal/kb"
 )
@@ -16,7 +17,18 @@ import (
 type State struct {
 	Light    kb.Light    `json:"light"`
 	Settings kb.Settings `json:"settings"`
+	Screen   Screen      `json:"screen"`
 }
+
+// Screen is the image last chosen in the GTK app and its options.
+type Screen struct {
+	Path      string  `json:"path,omitempty"`
+	Fit       string  `json:"fit,omitempty"`
+	FPS       float64 `json:"fps,omitempty"`
+	MaxFrames int     `json:"max_frames,omitempty"`
+}
+
+var mu sync.Mutex // serialises Update within this process
 
 func path() (string, error) {
 	dir, err := os.UserConfigDir()
@@ -55,4 +67,16 @@ func Save(s State) error {
 		return err
 	}
 	return os.WriteFile(p, append(b, '\n'), 0o644)
+}
+
+// Update loads the state, applies fn and saves it.
+func Update(fn func(*State)) error {
+	mu.Lock()
+	defer mu.Unlock()
+	s, err := Load()
+	if err != nil {
+		return err
+	}
+	fn(&s)
+	return Save(s)
 }

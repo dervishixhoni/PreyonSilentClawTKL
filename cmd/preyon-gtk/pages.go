@@ -10,6 +10,7 @@ import (
 
 	"github.com/dervishixhoni/PreyonSilentClawTKL/internal/control"
 	"github.com/dervishixhoni/PreyonSilentClawTKL/internal/kb"
+	"github.com/dervishixhoni/PreyonSilentClawTKL/internal/lightsim"
 )
 
 func newClockPage(w *window) gtk.Widgetter {
@@ -103,12 +104,11 @@ func newLightPage(w *window) gtk.Widgetter {
 	group.Add(brightness)
 	group.Add(speed)
 	group.Add(direction)
-	page.Add(group)
 
-	apply := w.actionButton("Apply", false)
-	apply.ConnectClicked(func() {
+	// the selection as it would be sent
+	current := func() kb.Light {
 		c := colorBtn.RGBA()
-		l := kb.Light{
+		return kb.Light{
 			Mode:       int(effect.Selected()),
 			Brightness: int(brightness.Value()),
 			Speed:      int(speed.Value()),
@@ -118,6 +118,34 @@ func newLightPage(w *window) gtk.Widgetter {
 			G:          byte(c.Green()*255 + 0.5),
 			B:          byte(c.Blue()*255 + 0.5),
 		}
+	}
+
+	preview := adw.NewPreferencesGroup()
+	preview.SetTitle("Preview")
+	kbd := newKeyboardPreview(current)
+	hint := gtk.NewLabel("")
+	hint.AddCSSClass("dim-label")
+	hint.SetMarginTop(8)
+	hint.SetWrap(true)
+	updateHint := func() {
+		text := "An approximation; the keyboard's own animation may differ."
+		if lightsim.Reactive(int(effect.Selected())) {
+			text += " This effect reacts to key presses: click the keys to try it."
+		}
+		hint.SetText(text)
+	}
+	effect.NotifyProperty("selected", updateHint)
+	updateHint()
+	box := gtk.NewBox(gtk.OrientationVertical, 0)
+	box.Append(kbd.area)
+	box.Append(hint)
+	preview.Add(box)
+	page.Add(preview)
+	page.Add(group)
+
+	apply := w.actionButton("Apply", false)
+	apply.ConnectClicked(func() {
+		l := current()
 		w.run(func(ctx context.Context) error { return w.ctrl.SetLight(ctx, l) }, func(err error) {
 			if err != nil {
 				w.toast("Lighting failed: " + err.Error())

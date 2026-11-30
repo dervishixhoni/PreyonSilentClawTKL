@@ -140,15 +140,15 @@ func (c *Controller) save(update func(*state.State)) error {
 	if c.DryRun {
 		return nil
 	}
-	st, err := state.Load()
-	if err != nil {
-		return fmt.Errorf("load state: %w", err)
-	}
-	update(&st)
-	if err := state.Save(st); err != nil {
+	if err := state.Update(update); err != nil {
 		return fmt.Errorf("save state: %w", err)
 	}
 	return nil
+}
+
+// SaveScreen remembers the image chosen for the screen and its options.
+func (c *Controller) SaveScreen(s state.Screen) error {
+	return c.save(func(st *state.State) { st.Screen = s })
 }
 
 func inRange(name string, v, lo, hi int) error {

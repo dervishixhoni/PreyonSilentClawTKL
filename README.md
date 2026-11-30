@@ -30,7 +30,10 @@ module must be loadable. If `preyon devices` finds nothing right after a kernel 
 ## GTK app
 
 `preyon-gtk` has the same features as the CLI: connection status, clock sync, lighting, settings,
-and screen upload with a live preview, frame options, progress and cancel. It shows a banner when
+and screen upload with a live preview, frame options, progress and cancel. The lighting page
+shows an animated keyboard with the selected effect before you apply it (an approximation of the
+firmware's animation; click keys to try the reactive effects), and the screen page reopens the
+last image with its options. It shows a banner when
 the keyboard is missing or your user lacks access, with a button that installs the udev rule
 through the system's admin prompt (polkit).
 
