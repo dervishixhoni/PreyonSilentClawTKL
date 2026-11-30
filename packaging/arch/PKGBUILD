@@ -1,0 +1,67 @@
+# Builds the packages from this repository's checkout (not a downloaded
+# tarball); the version comes from `git describe`.
+#   cd packaging/arch && makepkg -si
+pkgbase=preyon
+pkgname=(preyon preyon-gtk)
+pkgver=0
+pkgrel=1
+pkgdesc='Clock, lighting, settings and screen images for the PREYON Silent Claw TKL keyboard'
+arch=(x86_64)
+url='https://github.com/dervishixhoni/PreyonSilentClawTKL'
+license=(MIT)
+makedepends=(go git gtk4 libadwaita)
+options=(!debug)
+
+_root="$(realpath "${startdir}/../..")"
+
+pkgver() {
+	cd "${_root}"
+	# v2.1.0 on a tag, 2.1.0.r3.gabc1234 three commits after it
+	if v=$(git describe --tags --exact-match --match 'v*' 2>/dev/null); then
+		echo "${v#v}"
+	elif v=$(git describe --tags --long --match 'v*' 2>/dev/null); then
+		sed 's/^v//; s/-\([0-9]*\)-g/.r\1.g/' <<<"${v}"
+	else
+		printf '0.r%s.g%s\n' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+	fi
+}
+
+prepare() {
+	cd "${_root}"
+	go mod download
+}
+
+build() {
+	cd "${_root}"
+	export CGO_CPPFLAGS="${CPPFLAGS}" CGO_CFLAGS="${CFLAGS}" CGO_CXXFLAGS="${CXXFLAGS}" CGO_LDFLAGS="${LDFLAGS}"
+	export GOFLAGS="-buildmode=pie -trimpath -mod=readonly -modcacherw"
+	CGO_ENABLED=0 go build -o "${srcdir}/preyon" ./cmd/preyon
+	CGO_ENABLED=1 go build -o "${srcdir}/preyon-gtk" ./cmd/preyon-gtk
+}
+
+check() {
+	cd "${_root}"
+	CGO_ENABLED=0 go test ./internal/...
+}
+
+package_preyon() {
+	pkgdesc='CLI for the PREYON Silent Claw TKL keyboard: clock, lighting, settings, screen images'
+	depends=(glibc)
+	install=preyon.install
+
+	install -Dm755 "${srcdir}/preyon" "${pkgdir}/usr/bin/preyon"
+	install -Dm644 "${_root}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+	install -Dm644 "${_root}/README.md" "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+}
+
+package_preyon-gtk() {
+	pkgdesc='GTK app for the PREYON Silent Claw TKL keyboard: clock, lighting, settings, screen images'
+	depends=(glibc glib2 gtk4 libadwaita cairo)
+	optdepends=('polkit: set up keyboard access from the app')
+
+	local id=io.github.dervishixhoni.Preyon
+	install -Dm755 "${srcdir}/preyon-gtk" "${pkgdir}/usr/bin/preyon-gtk"
+	install -Dm644 "${_root}/data/${id}.desktop" "${pkgdir}/usr/share/applications/${id}.desktop"
+	install -Dm644 "${_root}/data/${id}.svg" "${pkgdir}/usr/share/icons/hicolor/scalable/apps/${id}.svg"
+	install -Dm644 "${_root}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

@@ -77,3 +77,38 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/release.sh "$GITHUB_REF_NAME" dist
+
+  pacman-repo:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [cli, gtk] # publish only after the checks pass
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    permissions:
+      contents: write
+    env:
+      GOCACHE: /var/cache/preyon-go/build
+      GOMODCACHE: /var/cache/preyon-go/mod
+    steps:
+      - name: Install build dependencies
+        run: pacman -Syu --noconfirm --needed base-devel git go gtk4 libadwaita github-cli
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the package version comes from git describe
+
+      - uses: actions/cache@v4
+        with:
+          path: /var/cache/preyon-go # keeps the slow GTK binding compile
+          key: arch-go-${{ hashFiles('go.sum') }}
+          restore-keys: arch-go-
+
+      - name: Build and sign
+        env:
+          ARCH_SIGNING_KEY: ${{ secrets.ARCH_SIGNING_KEY }}
+          ARCH_SIGNING_PASSPHRASE: ${{ secrets.ARCH_SIGNING_PASSPHRASE }}
+        run: scripts/build-arch-repo.sh dist/arch
+
+      - name: Publish to the "repo" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/publish-arch-repo.sh dist/arch

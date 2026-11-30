@@ -10,14 +10,32 @@ not affiliated with or endorsed by PREYON / Harpros Sp. z o.o.
 
 ## Install
 
+### Arch Linux and Manjaro
+
+Every release is published to a signed pacman repository. Add it once per machine (trusts the
+signing key in `packaging/arch/preyon.gpg` and adds `[preyon]` to `/etc/pacman.conf`, keeping a
+backup), then install; updates come with `pacman -Syu`:
+
+    git clone https://github.com/dervishixhoni/PreyonSilentClawTKL
+    PreyonSilentClawTKL/scripts/add-pacman-repo.sh
+    sudo pacman -Sy preyon preyon-gtk        # or just one of them
+
+`scripts/add-pacman-repo.sh --remove` takes the repository and key out again. To build the packages
+yourself instead: `cd packaging/arch && makepkg -si`.
+
+### Other distributions
+
 Download `preyon-<version>-linux-amd64.tar.gz` from Releases, or build it yourself (Go 1.27+):
 
     make build            # -> ./preyon
     scripts/build.sh      # -> dist/preyon-<version>-linux-amd64.tar.gz
 
-Allow your user to access the keyboard without sudo (once, with the keyboard connected):
+### Keyboard access
 
-    sudo ./preyon setup-udev
+Allow your user to access the keyboard without sudo (once, with the keyboard connected; use
+`./preyon` for a downloaded or self-built binary):
+
+    sudo preyon setup-udev
 
 This reads the vendor ID, product ID and product name the connected keyboard reports on the USB
 bus and writes a matching rule to `/etc/udev/rules.d/70-preyon-silentclaw.rules`, then reloads udev.
