@@ -1,0 +1,4 @@
+post_install() {
+	echo ':: To use the keyboard without sudo, connect it and run once per mode'
+	echo '   (USB cable and 2.4G dongle):  sudo preyon setup-udev'
+}
