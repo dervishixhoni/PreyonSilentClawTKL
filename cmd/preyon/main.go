@@ -2,13 +2,17 @@
 package main
 
 import (
+	"context"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"math"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/dervishixhoni/PreyonSilentClawTKL/internal/kb"
@@ -452,14 +456,48 @@ func cmdScreen(a *app, args []string) error {
 		return err
 	}
 	fmt.Printf("uploading %d frame(s), %d KiB, about %s\n", len(frames), len(blob)/1024, eta(screen.UploadSeconds(len(blob))))
-	err = k.UploadScreen(blob, byte(*slot), func(done, total int) {
-		fmt.Printf("\r%3d%%", done*100/total)
-	})
-	fmt.Println()
+
+	// First Ctrl+C: stop after the current chunk and end the transfer cleanly.
+	// Restoring the default handler right away makes a second Ctrl+C exit at once.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
+
+	bar := newProgressBar(os.Stdout)
+	err = k.UploadScreen(ctx, blob, byte(*slot), bar.update)
+	bar.finish()
+	if errors.Is(err, context.Canceled) {
+		fmt.Println("cancelled; uploading the first frame so the screen leaves upload mode (Ctrl+C again to skip)")
+		if rerr := recoverScreen(k, frames[0], byte(*slot)); rerr != nil {
+			return fmt.Errorf("could not restore the screen (%v); run any 'preyon screen' upload to fix it", rerr)
+		}
+		fmt.Println("screen shows the first frame as a still image")
+		os.Exit(130)
+	}
 	if err == nil && !k.DryRun {
 		fmt.Println("done")
 	}
 	return err
+}
+
+// recoverScreen uploads a single still frame after a cancelled upload. The
+// keyboard ignores commands for a moment after an aborted transfer, so retry.
+func recoverScreen(k *kb.Keyboard, f screen.Frame, slot byte) error {
+	f.DelayMs = 100
+	blob, err := screen.Encode([]screen.Frame{f})
+	if err != nil {
+		return err
+	}
+	for attempt := 1; ; attempt++ {
+		err = k.UploadScreen(context.Background(), blob, slot, nil)
+		if err == nil || attempt == 5 {
+			return err
+		}
+		time.Sleep(time.Second)
+	}
 }
 
 func eta(sec float64) string {

@@ -72,6 +72,10 @@ Uploads run at about 150 ms per 4 KiB chunk, roughly 1.1 s per frame, so a 255-f
 close to 5 minutes. `-fps` and `-max-frames` cut that down; `-preview` shows the frame count and
 estimated time. Frame delays are stored in 2 ms steps between 2 and 510 ms.
 
+Ctrl+C during an upload stops it and then uploads just the first frame (about 1 s): an
+interrupted transfer otherwise leaves the keyboard stuck on its upload screen until a complete
+upload follows. If that recovery is skipped with a second Ctrl+C, run any `preyon screen` upload.
+
     preyon screen -preview check.gif -fps 12 long.gif   # inspect first
     preyon screen -fps 12 long.gif
 

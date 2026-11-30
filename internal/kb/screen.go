@@ -1,6 +1,7 @@
 package kb
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -17,7 +18,12 @@ const screenChunk = 4096
 //	ctrl: 04 72, [2]=slot, [8:10]=number of 4 KiB chunks (LE)
 //	data: each chunk as one 4096-byte output report on the 0xFF68 interface
 //	ctrl: 04 02
-func (k *Keyboard) UploadScreen(blob []byte, slot byte, progress func(done, total int)) error {
+//
+// If ctx is cancelled, the upload stops after the current chunk and the end
+// step is sent (the keyboard does not acknowledge it). The keyboard then stays
+// on its upload screen until a complete upload follows, so callers should
+// upload something small afterwards; the returned error wraps context.Canceled.
+func (k *Keyboard) UploadScreen(ctx context.Context, blob []byte, slot byte, progress func(done, total int)) error {
 	if k.Mode != Wired {
 		return errors.New("screen upload only works over the USB cable (the vendor app disables it for 2.4G)")
 	}
@@ -61,6 +67,12 @@ func (k *Keyboard) UploadScreen(blob []byte, slot byte, progress func(done, tota
 	}
 	k.logf("data interface %s, %d chunks", data.Path, chunks)
 	for c := 0; c < chunks; c++ {
+		if ctx.Err() != nil {
+			if err := k.feature([]byte{0x04, 0x02}, false); err != nil {
+				k.logf("end after cancel: %v", err)
+			}
+			return fmt.Errorf("upload cancelled after %d of %d chunks: %w", c, chunks, ctx.Err())
+		}
 		report := make([]byte, 1+screenChunk)
 		copy(report[1:], blob[c*screenChunk:])
 		if k.DryRun {
