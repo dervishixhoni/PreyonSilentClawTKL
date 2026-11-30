@@ -36,7 +36,7 @@ module must be loadable. If `preyon devices` finds nothing right after a kernel 
     preyon light off
     preyon settings -sleep 5m -win-lock on
     preyon screen picture.png                   # USB cable only
-    preyon screen animation.gif -fit cover
+    preyon screen -fit cover animation.gif
 
 Global flags go before the command:
 
@@ -55,6 +55,25 @@ all fields of that command. `light` and `settings` therefore remember the last v
 
 **2.4G:** when the keyboard is asleep the dongle drops commands silently. `preyon` retries until
 the keyboard acknowledges; press any key on it to wake it up.
+
+## Screen images and GIFs
+
+The 160x96 screen can only be written over the USB cable. Flags go before the file name.
+
+| Flag | Meaning |
+|---|---|
+| `-fit contain\|cover\|stretch` | letterbox (default), crop to fill, or stretch |
+| `-preview out.gif` | write exactly what would be uploaded (scaled, re-timed, RGB565 colours) and exit; no keyboard needed |
+| `-fps N` | resample to N frames per second, keeping the loop length |
+| `-max-frames N` | keep at most N evenly spaced frames (keyboard limit 255), keeping the loop length |
+| `-delay MS`, `-force-delay` | delay for still images, or for every GIF frame |
+
+Uploads run at about 150 ms per 4 KiB chunk, roughly 1.1 s per frame, so a 255-frame GIF takes
+close to 5 minutes. `-fps` and `-max-frames` cut that down; `-preview` shows the frame count and
+estimated time. Frame delays are stored in 2 ms steps between 2 and 510 ms.
+
+    preyon screen -preview check.gif -fps 12 long.gif   # inspect first
+    preyon screen -fps 12 long.gif
 
 ## Restoring the stock screen animation
 
