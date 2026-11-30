@@ -130,3 +130,48 @@ func Reload() error {
 	}
 	return nil
 }
+
+// Result of Setup.
+type Result struct {
+	Found   []USBDevice
+	Added   []string
+	Removed []string
+}
+
+// Setup writes rules for every connected keyboard (cable or dongle) to path
+// and reloads udev. It needs root.
+func Setup(path string) (Result, error) {
+	var res Result
+	devs, err := Find()
+	if err != nil {
+		return res, err
+	}
+	if len(devs) == 0 {
+		return res, fmt.Errorf("no %q device found on the USB bus; connect the keyboard (cable or dongle)", ProductPrefix)
+	}
+	res.Found = devs
+	rules, err := Rules(devs)
+	if err != nil {
+		return res, err
+	}
+	if os.Geteuid() != 0 {
+		return res, fmt.Errorf("writing %s needs root", path)
+	}
+	if res.Added, res.Removed, err = Install(path, rules); err != nil {
+		return res, err
+	}
+	return res, Reload()
+}
+
+// Rules returns the rule lines for the given devices.
+func Rules(devs []USBDevice) ([]string, error) {
+	var rules []string
+	for _, d := range devs {
+		r, err := Rule(d)
+		if err != nil {
+			return nil, err
+		}
+		rules = append(rules, r)
+	}
+	return rules, nil
+}

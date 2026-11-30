@@ -1,8 +1,9 @@
 # PreyonSilentClawTKL
 
-Linux CLI (`preyon`) for the **PREYON Silent Claw TKL** keyboard, replacing parts of the vendor's
-Windows-only "PREYONSilentClawTkl Driver" app. Works over the **USB cable** and the **2.4 GHz dongle**
-(not Bluetooth). Written in Go, no cgo and no dependencies: it talks to `/dev/hidraw*` directly.
+Linux CLI (`preyon`) and GTK app (`preyon-gtk`) for the **PREYON Silent Claw TKL** keyboard,
+replacing the vendor's Windows-only "PREYONSilentClawTkl Driver" app. Works over the **USB cable**
+and the **2.4 GHz dongle** (not Bluetooth). Written in Go; the CLI has no cgo and no dependencies
+and talks to `/dev/hidraw*` directly, the GUI uses GTK 4 and libadwaita through gotk4.
 
 The protocol was reverse-engineered from the vendor app (DeviceDriver.exe 1.0.0.6). This project is
 not affiliated with or endorsed by PREYON / Harpros Sp. z o.o.
@@ -25,6 +26,23 @@ rules are kept. `preyon setup-udev -print` shows the rule without installing it.
 
 The keyboard identifies itself as an Apple keyboard (`05AC:024F`), so the kernel's `hid_apple`
 module must be loadable. If `preyon devices` finds nothing right after a kernel update, reboot.
+
+## GTK app
+
+`preyon-gtk` has the same features as the CLI: connection status, clock sync, lighting, settings,
+and screen upload with a live preview, frame options, progress and cancel. It shows a banner when
+the keyboard is missing or your user lacks access, with a button that installs the udev rule
+through the system's admin prompt (polkit).
+
+Build and install it for your user (needs a C compiler and the GTK 4 + libadwaita development
+files, e.g. `gtk4 libadwaita` on Arch/Manjaro, `gtk4-devel libadwaita-devel` on Fedora). The first
+build compiles the GTK bindings and takes several minutes:
+
+    make install-gtk          # ~/.local/bin/preyon-gtk + desktop entry + icon
+    scripts/install-gtk.sh --uninstall
+
+The CLI and the GUI can run at the same time: a lock file (`$XDG_RUNTIME_DIR/preyon.lock`) makes one
+wait while the other talks to the keyboard, since interleaved commands would be dropped.
 
 ## Usage
 

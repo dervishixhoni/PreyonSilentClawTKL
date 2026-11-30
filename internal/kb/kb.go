@@ -22,6 +22,7 @@
 package kb
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -68,12 +69,17 @@ type Command struct {
 }
 
 type Keyboard struct {
-	Mode    Mode
-	Info    hidraw.Info
-	dev     *hidraw.Device
-	Verbose bool
-	DryRun  bool
-	Wait    time.Duration // dongle: how long to keep retrying until ACK
+	Mode   Mode
+	Info   hidraw.Info
+	dev    *hidraw.Device
+	DryRun bool          // log packets instead of sending them
+	Wait   time.Duration // dongle: how long to keep retrying until ACK
+
+	// Log receives packet-level debug output (nil: discarded).
+	Log func(format string, a ...any)
+	// OnWait is called once when the keyboard does not answer over the dongle
+	// (usually asleep: pressing a key wakes it up). nil: ignored.
+	OnWait func()
 }
 
 // Devices lists all hidraw interfaces of the keyboard.
@@ -159,26 +165,26 @@ func (k *Keyboard) open() error {
 }
 
 func (k *Keyboard) logf(format string, a ...any) {
-	if k.Verbose || k.DryRun {
-		fmt.Printf(format+"\n", a...)
+	if k.Log != nil {
+		k.Log(format, a...)
 	}
 }
 
 // Send runs a command over the current transport.
-func (k *Keyboard) Send(c Command) error {
-	return k.SendFunc(func() Command { return c })
+func (k *Keyboard) Send(ctx context.Context, c Command) error {
+	return k.SendFunc(ctx, func() Command { return c })
 }
 
 // SendFunc is like Send but rebuilds the command on every dongle retry
 // (used for time sync so a delayed ACK still sets the current time).
-func (k *Keyboard) SendFunc(build func() Command) error {
+func (k *Keyboard) SendFunc(ctx context.Context, build func() Command) error {
 	if err := k.open(); err != nil {
 		return err
 	}
 	if k.Mode == Dongle {
-		return k.sendDongle(build)
+		return k.sendDongle(ctx, build)
 	}
-	return k.sendWired(build())
+	return k.sendWired(ctx, build())
 }
 
 // feature sends one 64-byte feature report. With ack set, it then polls the
@@ -229,9 +235,12 @@ var errNAK = errors.New("keyboard rejected the command (NAK)")
 
 const wiredAttempts = 3
 
-func (k *Keyboard) sendWired(c Command) error {
+func (k *Keyboard) sendWired(ctx context.Context, c Command) error {
 	var err error
 	for attempt := 1; attempt <= wiredAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err = k.sendWiredOnce(c); !errors.Is(err, errNAK) {
 			return err
 		}
@@ -281,7 +290,7 @@ func (k *Keyboard) dongleFrame(c Command) []byte {
 	return buf
 }
 
-func (k *Keyboard) sendDongle(build func() Command) error {
+func (k *Keyboard) sendDongle(ctx context.Context, build func() Command) error {
 	buf := k.dongleFrame(build())
 	if k.DryRun {
 		k.logf("WRITE % x", buf)
@@ -291,6 +300,9 @@ func (k *Keyboard) sendDongle(build func() Command) error {
 	deadline := time.Now().Add(k.Wait)
 	warned := false
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		buf = k.dongleFrame(build())
 		k.logf("WRITE % x", buf)
 		if err := k.dev.Write(buf); err != nil {
@@ -314,7 +326,9 @@ func (k *Keyboard) sendDongle(build func() Command) error {
 			return fmt.Errorf("no ACK from keyboard within %s (asleep? press a key on it)", k.Wait)
 		}
 		if !warned {
-			fmt.Println("waiting for keyboard (press any key on it to wake it up)...")
+			if k.OnWait != nil {
+				k.OnWait()
+			}
 			warned = true
 		}
 	}

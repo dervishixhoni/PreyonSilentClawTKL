@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Preyon
+GenericName=Keyboard Settings
+Comment=Lighting, settings, clock and screen image for the PREYON Silent Claw TKL keyboard
+Exec=preyon-gtk
+Icon=io.github.dervishixhoni.Preyon
+Terminal=false
+Categories=Settings;HardwareSettings;GTK;
+Keywords=keyboard;rgb;lighting;silent claw;gif;
+StartupNotify=true

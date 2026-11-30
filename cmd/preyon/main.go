@@ -15,66 +15,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/dervishixhoni/PreyonSilentClawTKL/internal/control"
 	"github.com/dervishixhoni/PreyonSilentClawTKL/internal/kb"
 	"github.com/dervishixhoni/PreyonSilentClawTKL/internal/screen"
-	"github.com/dervishixhoni/PreyonSilentClawTKL/internal/state"
 	"github.com/dervishixhoni/PreyonSilentClawTKL/internal/udev"
 )
-
-func cmdSetupUdev(args []string) error {
-	f := flag.NewFlagSet("setup-udev", flag.ExitOnError)
-	f.Usage = func() {
-		fmt.Fprint(os.Stderr, "Usage: sudo preyon setup-udev [flags]\n"+
-			"  writes a udev rule for the connected keyboard (IDs read from the USB bus).\n"+
-			"  Run it once with the cable and once with the dongle to cover both.\n\n")
-		f.PrintDefaults()
-	}
-	printOnly := f.Bool("print", false, "only print the rule, don't install it")
-	path := f.String("file", udev.DefaultPath, "rule file to write")
-	f.Parse(args)
-
-	devs, err := udev.Find()
-	if err != nil {
-		return err
-	}
-	if len(devs) == 0 {
-		return fmt.Errorf("no %q device found on the USB bus; connect the keyboard (cable or dongle)", udev.ProductPrefix)
-	}
-	var rules []string
-	for _, d := range devs {
-		r, err := udev.Rule(d)
-		if err != nil {
-			return err
-		}
-		fmt.Printf("found %s:%s %q\n", d.VendorID, d.ProductID, d.Product)
-		rules = append(rules, r)
-	}
-	if *printOnly {
-		fmt.Println(strings.Join(rules, "\n"))
-		return nil
-	}
-	if os.Geteuid() != 0 {
-		exe, _ := os.Executable()
-		return fmt.Errorf("writing %s needs root; run: sudo %s setup-udev", *path, exe)
-	}
-	added, removed, err := udev.Install(*path, rules)
-	if err != nil {
-		return err
-	}
-	for _, r := range removed {
-		fmt.Printf("removed old rule: %s\n", r)
-	}
-	if len(added) == 0 {
-		fmt.Printf("%s already has the rule\n", *path)
-	} else {
-		fmt.Printf("added %d rule(s) to %s\n", len(added), *path)
-	}
-	if err := udev.Reload(); err != nil {
-		return err
-	}
-	fmt.Println("udev reloaded; preyon now works without sudo")
-	return nil
-}
 
 const usage = `preyon - PREYON Silent Claw TKL control (wired USB or 2.4G dongle)
 
@@ -112,67 +57,30 @@ func main() {
 	}
 	cmd, args := g.Arg(0), g.Args()[1:]
 
-	switch cmd {
-	case "devices":
-		check(devices())
-		return
-	case "setup-udev":
-		check(cmdSetupUdev(args))
-		return
-	}
-
-	run, ok := map[string]func(*app, []string) error{
-		"time":     withKeyboard(cmdTime),
-		"light":    withKeyboard(cmdLight),
-		"settings": withKeyboard(cmdSettings),
-		"screen":   cmdScreen,
+	run, ok := map[string]func(*control.Controller, []string) error{
+		"setup-udev": cmdSetupUdev,
+		"devices":    cmdDevices,
+		"time":       cmdTime,
+		"light":      cmdLight,
+		"settings":   cmdSettings,
+		"screen":     cmdScreen,
 	}[cmd]
 	if !ok {
 		fmt.Fprintf(os.Stderr, "unknown command %q\n\n", cmd)
 		g.Usage()
 		os.Exit(2)
 	}
-	a := &app{verbose: *verbose, dry: *dry, devPath: *devPath, wait: *wait}
-	err := run(a, args)
-	a.close()
-	check(err)
-}
-
-// app holds the global flags and opens the keyboard only when a command needs it.
-type app struct {
-	verbose, dry bool
-	devPath      string
-	wait         time.Duration
-	k            *kb.Keyboard
-}
-
-func (a *app) keyboard() (*kb.Keyboard, error) {
-	if a.k != nil {
-		return a.k, nil
+	c := &control.Controller{
+		DevicePath: *devPath,
+		DryRun:     *dry,
+		Wait:       *wait,
+		OnWait:     func() { fmt.Println("waiting for keyboard (press any key on it to wake it up)...") },
+		OnBusy:     func() { fmt.Println("another preyon process is using the keyboard; waiting...") },
 	}
-	k, err := kb.Open(a.devPath)
-	if err != nil {
-		return nil, err
+	if *verbose || *dry {
+		c.Log = func(format string, a ...any) { fmt.Printf(format+"\n", a...) }
 	}
-	k.Verbose, k.DryRun, k.Wait = a.verbose, a.dry, a.wait
-	a.k = k
-	return k, nil
-}
-
-func (a *app) close() {
-	if a.k != nil {
-		a.k.Close()
-	}
-}
-
-func withKeyboard(f func(*kb.Keyboard, []string) error) func(*app, []string) error {
-	return func(a *app, args []string) error {
-		k, err := a.keyboard()
-		if err != nil {
-			return err
-		}
-		return f(k, args)
-	}
+	check(run(c, args))
 }
 
 func check(err error) {
@@ -182,43 +90,114 @@ func check(err error) {
 	}
 }
 
-func devices() error {
-	infos, err := kb.Devices()
+// interruptible returns a context cancelled by the first Ctrl+C and one
+// cancelled by the second; a third Ctrl+C exits immediately.
+func interruptible() (first, second context.Context, stop func()) {
+	first, cancel1 := context.WithCancel(context.Background())
+	second, cancel2 := context.WithCancel(context.Background())
+	sigs := make(chan os.Signal, 3)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		n := 0
+		for range sigs {
+			n++
+			switch n {
+			case 1:
+				cancel1()
+			case 2:
+				cancel2()
+			default:
+				os.Exit(130)
+			}
+		}
+	}()
+	return first, second, func() { signal.Stop(sigs); cancel1(); cancel2() }
+}
+
+func cmdSetupUdev(_ *control.Controller, args []string) error {
+	f := flag.NewFlagSet("setup-udev", flag.ExitOnError)
+	f.Usage = func() {
+		fmt.Fprint(os.Stderr, "Usage: sudo preyon setup-udev [flags]\n"+
+			"  writes a udev rule for the connected keyboard (IDs read from the USB bus).\n"+
+			"  Run it once with the cable and once with the dongle to cover both.\n\n")
+		f.PrintDefaults()
+	}
+	printOnly := f.Bool("print", false, "only print the rule, don't install it")
+	path := f.String("file", udev.DefaultPath, "rule file to write")
+	f.Parse(args)
+
+	if *printOnly || os.Geteuid() != 0 {
+		devs, err := udev.Find()
+		if err != nil {
+			return err
+		}
+		if len(devs) == 0 {
+			return fmt.Errorf("no %q device found on the USB bus; connect the keyboard (cable or dongle)", udev.ProductPrefix)
+		}
+		rules, err := udev.Rules(devs)
+		if err != nil {
+			return err
+		}
+		if *printOnly {
+			fmt.Println(strings.Join(rules, "\n"))
+			return nil
+		}
+		exe, _ := os.Executable()
+		return fmt.Errorf("writing %s needs root; run: sudo %s setup-udev", *path, exe)
+	}
+	res, err := udev.Setup(*path)
+	for _, d := range res.Found {
+		fmt.Printf("found %s:%s %q\n", d.VendorID, d.ProductID, d.Product)
+	}
+	for _, r := range res.Removed {
+		fmt.Printf("removed old rule: %s\n", r)
+	}
 	if err != nil {
 		return err
 	}
-	if len(infos) == 0 {
-		return fmt.Errorf("keyboard not found")
+	if len(res.Added) == 0 {
+		fmt.Printf("%s already has the rule\n", *path)
+	} else {
+		fmt.Printf("added %d rule(s) to %s\n", len(res.Added), *path)
 	}
-	for _, i := range infos {
+	fmt.Println("udev reloaded; preyon now works without sudo")
+	return nil
+}
+
+func cmdDevices(c *control.Controller, _ []string) error {
+	st, err := c.Status()
+	if len(st.Interfaces) == 0 {
+		if err != nil {
+			return err
+		}
+		return control.ErrNotFound
+	}
+	for _, i := range st.Interfaces {
 		fmt.Printf("%-12s iface %d  usage page 0x%04X  %q\n", i.Path, i.Interface, i.UsagePage(), i.Product)
 	}
-	if k, err := kb.Open(""); err == nil {
-		fmt.Printf("mode: %s, control interface: %s\n", k.Mode, k.Info.Path)
+	if st.Connected {
+		fmt.Printf("mode: %s\n", st.Mode)
 	}
-	return nil
+	return err
 }
 
-func cmdTime(k *kb.Keyboard, args []string) error {
+func cmdTime(c *control.Controller, args []string) error {
 	f := flag.NewFlagSet("time", flag.ExitOnError)
-	slot := f.Int("slot", 1, "value the vendor app sends as 'selected screen item + 1'")
 	f.Parse(args)
-	var sent time.Time
-	err := k.SendFunc(func() kb.Command {
-		sent = time.Now()
-		return kb.TimeSync(sent, byte(*slot))
-	})
+	ctx, _, stop := interruptible()
+	defer stop()
+	sent, err := c.SyncTime(ctx)
 	if err != nil {
 		return err
 	}
-	if !k.DryRun {
-		fmt.Printf("time set to %s (%s)\n", sent.Format("2006-01-02 15:04:05"), k.Mode)
+	if !c.DryRun {
+		fmt.Printf("time set to %s\n", sent.Format("2006-01-02 15:04:05"))
 	}
 	return nil
 }
 
-func cmdLight(k *kb.Keyboard, args []string) error {
-	st, err := state.Load()
+func cmdLight(c *control.Controller, args []string) error {
+	st, err := c.State()
 	if err != nil {
 		return fmt.Errorf("load state: %w", err)
 	}
@@ -255,33 +234,22 @@ func cmdLight(k *kb.Keyboard, args []string) error {
 		}
 		l.R, l.G, l.B, l.Colorful = b[0], b[1], b[2], false
 	}
-	if err := inRange("brightness", l.Brightness, 0, 5); err != nil {
+	ctx, _, stop := interruptible()
+	defer stop()
+	if err := c.SetLight(ctx, l); err != nil {
 		return err
 	}
-	if err := inRange("speed", l.Speed, 0, 5); err != nil {
-		return err
-	}
-	if err := inRange("mode", l.Mode, 0, 255); err != nil {
-		return err
-	}
-	if err := k.Send(kb.LightMode(l)); err != nil {
-		return err
-	}
-	if !k.DryRun {
-		st.Light = l
-		if err := state.Save(st); err != nil {
-			return fmt.Errorf("save state: %w", err)
-		}
-		fmt.Printf("light: mode %d, brightness %d, speed %d, direction %d, colorful %v, colour %02X%02X%02X\n",
-			l.Mode, l.Brightness, l.Speed, l.Direction, l.Colorful, l.R, l.G, l.B)
+	if !c.DryRun {
+		fmt.Printf("light: %s, brightness %d, speed %d, direction %d, colorful %v, colour %02X%02X%02X\n",
+			kb.EffectName(l.Mode), l.Brightness, l.Speed, l.Direction, l.Colorful, l.R, l.G, l.B)
 	}
 	return nil
 }
 
 var sleepNames = []string{"off", "1m", "5m", "30m"}
 
-func cmdSettings(k *kb.Keyboard, args []string) error {
-	st, err := state.Load()
+func cmdSettings(c *control.Controller, args []string) error {
+	st, err := c.State()
 	if err != nil {
 		return fmt.Errorf("load state: %w", err)
 	}
@@ -331,26 +299,14 @@ func cmdSettings(k *kb.Keyboard, args []string) error {
 		}
 		*p.dst = b
 	}
-	if err := inRange("response", s.ResponseLevel, 1, 5); err != nil {
+	ctx, _, stop := interruptible()
+	defer stop()
+	if err := c.SetSettings(ctx, s); err != nil {
 		return err
 	}
-	if err := k.Send(kb.SystemSettings(s)); err != nil {
-		return err
-	}
-	if !k.DryRun {
-		st.Settings = s
-		if err := state.Save(st); err != nil {
-			return fmt.Errorf("save state: %w", err)
-		}
+	if !c.DryRun {
 		fmt.Printf("settings: sleep %s, response level %d, fn %s, win-lock %s, altf4-lock %s, alttab-lock %s\n",
 			sleepNames[clamp(s.Sleep, 0, 3)], s.ResponseLevel, *fn, onOff(s.DisableWin), onOff(s.DisableAltF4), onOff(s.DisableAltTab))
-	}
-	return nil
-}
-
-func inRange(name string, v, lo, hi int) error {
-	if v < lo || v > hi {
-		return fmt.Errorf("%s must be %d-%d, got %d", name, lo, hi, v)
 	}
 	return nil
 }
@@ -374,60 +330,49 @@ func parseOnOff(s string) (bool, error) {
 	return false, fmt.Errorf("want on or off, got %q", s)
 }
 
-func cmdScreen(a *app, args []string) error {
+func cmdScreen(c *control.Controller, args []string) error {
 	f := flag.NewFlagSet("screen", flag.ExitOnError)
 	f.Usage = func() {
 		fmt.Fprint(os.Stderr, "Usage: preyon screen [flags] IMAGE\n"+
 			"  IMAGE: PNG, JPEG or (animated) GIF, scaled to 160x96. USB cable only.\n\n")
 		f.PrintDefaults()
 	}
-	fit := f.String("fit", "contain", "scaling: contain (letterbox), cover (crop) or stretch")
-	delay := f.Int("delay", 100, "frame delay in ms for still images, or for every GIF frame with -force-delay")
-	force := f.Bool("force-delay", false, "use -delay for every GIF frame")
-	fps := f.Float64("fps", 0, "resample the animation to this frame rate (fewer frames, faster upload)")
-	maxFrames := f.Int("max-frames", screen.MaxFrames, "keep at most this many evenly spaced frames (1-255)")
+	var o control.ScreenOptions
+	f.StringVar(&o.Fit, "fit", "contain", "scaling: contain (letterbox), cover (crop) or stretch")
+	f.IntVar(&o.DelayMs, "delay", 100, "frame delay in ms for still images, or for every GIF frame with -force-delay")
+	f.BoolVar(&o.ForceDelay, "force-delay", false, "use -delay for every GIF frame")
+	f.Float64Var(&o.FPS, "fps", 0, "resample the animation to this frame rate (fewer frames, faster upload)")
+	f.IntVar(&o.MaxFrames, "max-frames", screen.MaxFrames, "keep at most this many evenly spaced frames (1-255)")
 	preview := f.String("preview", "", "write what would be uploaded to this GIF file and exit (no upload)")
-	slot := f.Int("slot", 1, "screen slot (the vendor app uses 1)")
 	f.Parse(args)
 	if f.NArg() != 1 {
 		f.Usage()
 		os.Exit(2)
 	}
-	if err := inRange("max-frames", *maxFrames, 1, screen.MaxFrames); err != nil {
-		return err
-	}
 
 	// check the connection before spending time on the image
-	var k *kb.Keyboard
 	if *preview == "" {
-		var err error
-		if k, err = a.keyboard(); err != nil {
+		st, err := c.Status()
+		if err != nil {
 			return err
 		}
-		if k.Mode != kb.Wired && !k.DryRun {
-			return fmt.Errorf("screen upload only works over the USB cable (the vendor app disables it for 2.4G)")
+		if !st.Connected {
+			return control.ErrNotFound
+		}
+		if st.Mode != kb.Wired && !c.DryRun {
+			return control.ErrScreenNeedsCable
 		}
 	}
 
-	frames, err := screen.Load(f.Arg(0), *delay, *fit)
+	p, err := control.PrepareScreen(f.Arg(0), o)
 	if err != nil {
 		return err
 	}
-	loaded, loadedMs := len(frames), screen.TotalMs(frames)
-	if *force {
-		for i := range frames {
-			frames[i].DelayMs = *delay
-		}
+	if p.Clamped > 0 {
+		fmt.Printf("note: %d frame delay(s) clamped to %d-%d ms\n", p.Clamped, screen.MinDelayMs, screen.MaxDelayMs)
 	}
-	if *fps > 0 {
-		frames = screen.Resample(frames, *fps)
-	}
-	frames = screen.Limit(frames, *maxFrames)
-	if n := screen.ClampDelays(frames); n > 0 {
-		fmt.Printf("note: %d frame delay(s) clamped to %d-%d ms\n", n, screen.MinDelayMs, screen.MaxDelayMs)
-	}
-	if len(frames) != loaded {
-		fmt.Printf("frames: %d -> %d (loop %d ms -> %d ms)\n", loaded, len(frames), loadedMs, screen.TotalMs(frames))
+	if len(p.Frames) != p.LoadedFrames {
+		fmt.Printf("frames: %d -> %d (loop %d ms -> %d ms)\n", p.LoadedFrames, len(p.Frames), p.LoadedMs, p.LoopMs())
 	}
 
 	if *preview != "" {
@@ -435,69 +380,52 @@ func cmdScreen(a *app, args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := screen.WritePreview(out, frames); err != nil {
+		if err := p.WritePreview(out); err != nil {
 			out.Close()
 			return err
 		}
 		if err := out.Close(); err != nil {
 			return err
 		}
-		blob, err := screen.Encode(frames)
-		if err != nil {
-			return err
-		}
 		fmt.Printf("preview written to %s: %d frame(s), %d ms loop; upload would be %d KiB, about %s\n",
-			*preview, len(frames), screen.TotalMs(frames), len(blob)/1024, eta(screen.UploadSeconds(len(blob))))
+			*preview, len(p.Frames), p.LoopMs(), len(p.Blob)/1024, eta(p.UploadSeconds()))
 		return nil
 	}
 
-	blob, err := screen.Encode(frames)
-	if err != nil {
+	fmt.Printf("uploading %d frame(s), %d KiB, about %s\n", len(p.Frames), len(p.Blob)/1024, eta(p.UploadSeconds()))
+	// First Ctrl+C stops the upload and restores a still frame; a second one
+	// skips that recovery; a third exits immediately.
+	ctx, recoverCtx, stop := interruptible()
+	defer stop()
+	bar := newProgressBar(os.Stdout)
+	recovered := false
+	c.OnRecovering = func() {
+		recovered = true
+		bar.finish()
+		fmt.Println("cancelled; uploading the first frame so the screen leaves upload mode (Ctrl+C again to skip)")
+	}
+	err = c.UploadScreen(ctx, recoverCtx, p, bar.update)
+	if !recovered {
+		bar.finish()
+	}
+	var rerr *control.RecoveryError
+	switch {
+	case errors.As(err, &rerr):
+		return rerr
+	case errors.Is(err, context.Canceled):
+		if recovered {
+			fmt.Println("screen shows the first frame as a still image")
+		} else {
+			fmt.Println("cancelled")
+		}
+		os.Exit(130)
+	case err != nil:
 		return err
 	}
-	fmt.Printf("uploading %d frame(s), %d KiB, about %s\n", len(frames), len(blob)/1024, eta(screen.UploadSeconds(len(blob))))
-
-	// First Ctrl+C: stop after the current chunk and end the transfer cleanly.
-	// Restoring the default handler right away makes a second Ctrl+C exit at once.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	go func() {
-		<-ctx.Done()
-		stop()
-	}()
-
-	bar := newProgressBar(os.Stdout)
-	err = k.UploadScreen(ctx, blob, byte(*slot), bar.update)
-	bar.finish()
-	if errors.Is(err, context.Canceled) {
-		fmt.Println("cancelled; uploading the first frame so the screen leaves upload mode (Ctrl+C again to skip)")
-		if rerr := recoverScreen(k, frames[0], byte(*slot)); rerr != nil {
-			return fmt.Errorf("could not restore the screen (%v); run any 'preyon screen' upload to fix it", rerr)
-		}
-		fmt.Println("screen shows the first frame as a still image")
-		os.Exit(130)
-	}
-	if err == nil && !k.DryRun {
+	if !c.DryRun {
 		fmt.Println("done")
 	}
-	return err
-}
-
-// recoverScreen uploads a single still frame after a cancelled upload. The
-// keyboard ignores commands for a moment after an aborted transfer, so retry.
-func recoverScreen(k *kb.Keyboard, f screen.Frame, slot byte) error {
-	f.DelayMs = 100
-	blob, err := screen.Encode([]screen.Frame{f})
-	if err != nil {
-		return err
-	}
-	for attempt := 1; ; attempt++ {
-		err = k.UploadScreen(context.Background(), blob, slot, nil)
-		if err == nil || attempt == 5 {
-			return err
-		}
-		time.Sleep(time.Second)
-	}
+	return nil
 }
 
 func eta(sec float64) string {
