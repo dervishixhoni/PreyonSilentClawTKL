@@ -252,7 +252,7 @@ func cmdSettings(k *kb.Keyboard, args []string) error {
 	}
 	sleep := f.String("sleep", sleepNames[clamp(s.Sleep, 0, 3)], "sleep timeout: off, 1m, 5m, 30m")
 	f.IntVar(&s.ResponseLevel, "response", s.ResponseLevel, "key response time level (1 = fastest)")
-	fn := f.String("fn", map[bool]string{false: "momentary", true: "toggle"}[s.FnToggle], "Fn key mode: momentary or toggle")
+	fn := f.String("fn", map[bool]string{false: "momentary", true: "toggle"}[s.FnToggle], "Fn layer switch function: momentary or toggle (no visible effect on the built-in Fn shortcuts)")
 	win := f.String("win-lock", onOff(s.DisableWin), "disable Windows key: on/off")
 	altf4 := f.String("altf4-lock", onOff(s.DisableAltF4), "disable Alt+F4: on/off")
 	alttab := f.String("alttab-lock", onOff(s.DisableAltTab), "disable Alt+Tab: on/off")

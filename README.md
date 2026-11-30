@@ -81,7 +81,10 @@ USB `05AC:024F`. All values in hex.
 
 After each `04 xx` control step the host must read the feature report back until the keyboard
 marks it processed (byte 3 of the data becomes `01`); the payload packet is not acknowledged.
-Sending the next step earlier makes the keyboard silently drop the whole command.
+Sending the next step earlier makes the keyboard silently drop the whole command. A reply of `ff`
+instead of `01` means the step failed; it happens now and then on the first command after the
+keyboard has been idle, and repeating the whole transaction works (`preyon` retries up to 3 times).
+The settings payload ends with `aa 55` at [62] on the cable, like the clock.
 
 **2.4G dongle:** one 33-byte output report on the interface with usage page `FF60` and 32-byte
 reports: `00 <cmd> 10 00 <payload[0:28]> <checksum>`. The checksum is the low byte of the sum of
@@ -91,7 +94,7 @@ all bytes. The keyboard acknowledges by echoing `<cmd> 10 00`.
 |---|---|---|---|
 | Clock | `28` (header `[8]=01`) | `0c` | `00 01 5a YY MM DD hh mm ss 00 weekday` (Sunday = 0), `aa 55` at [62] on the cable, at [14] on 2.4G |
 | Lighting | `13` (header `[8]=01`), then commit | `05` | `mode R G B 0 0 0 0 colorful brightness speed direction`, `aa 55` at [14] |
-| Settings | `17` (header `[2]=01 [8]=01`) | `07` | `00 01 no_alt_tab no_alt_f4 no_win fn_toggle sleep 00 response`, `aa 55` at [14]; sleep: 0 off, 1 1 min, 2 5 min, 3 30 min |
+| Settings | `17` (header `[2]=01 [8]=01`) | `07` | `00 01 no_alt_tab no_alt_f4 no_win fn_toggle sleep 00 response`, `aa 55` at [62] on the cable, at [14] on 2.4G; sleep: 0 off, 1 1 min, 2 5 min, 3 30 min |
 | Screen | `72` (header `[2]=slot [8:10]=chunks`) | n/a | data as 4096-byte output reports on the `FF68` interface |
 
 Lighting modes: 0 off, 1 rolling, 2 rotating, 3 explode, 4 launch, 5 ripples, 6 flowing,
