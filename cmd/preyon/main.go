@@ -187,13 +187,23 @@ func cmdLight(k *kb.Keyboard, args []string) error {
 		fmt.Fprint(os.Stderr, "Usage: preyon light [off] [flags]\n  unspecified flags keep the last value sent by this tool\n\n")
 		f.PrintDefaults()
 	}
-	f.IntVar(&l.Mode, "mode", l.Mode, "effect number, 0 = off")
+	mode := f.String("mode", kb.EffectName(l.Mode), "effect name or number (see -list)")
+	list := f.Bool("list", false, "list the effects and exit")
 	f.IntVar(&l.Brightness, "brightness", l.Brightness, "brightness 0-5")
 	f.IntVar(&l.Speed, "speed", l.Speed, "speed 0-5")
 	f.IntVar(&l.Direction, "direction", l.Direction, "effect direction")
 	color := f.String("color", "", "single colour as RRGGBB (disables -colorful)")
 	f.BoolVar(&l.Colorful, "colorful", l.Colorful, "multicolour/rainbow")
 	f.Parse(args)
+	if *list {
+		for i, n := range kb.Effects {
+			fmt.Printf("%2d  %s\n", i, n)
+		}
+		return nil
+	}
+	if l.Mode, err = kb.ParseEffect(*mode); err != nil {
+		return err
+	}
 	if f.Arg(0) == "off" {
 		l.Mode = 0
 	}
