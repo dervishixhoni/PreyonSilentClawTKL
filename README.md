@@ -30,8 +30,9 @@ module must be loadable. If `preyon devices` finds nothing right after a kernel 
 
     preyon devices                              # list interfaces and detected mode
     preyon time                                 # sync the screen clock to local time
-    preyon light -mode 3 -color ff0000          # effect 3 in red
-    preyon light -mode 11 -colorful -speed 5    # effect 11, multicolour, fastest
+    preyon light -list                          # effect names
+    preyon light -mode static -color ff0000     # solid red
+    preyon light -mode breath -colorful -speed 5
     preyon light off
     preyon settings -sleep 5m -win-lock on
     preyon screen picture.png                   # USB cable only
@@ -55,18 +56,7 @@ all fields of that command. `light` and `settings` therefore remember the last v
 **2.4G:** when the keyboard is asleep the dongle drops commands silently. `preyon` retries until
 the keyboard acknowledges; press any key on it to wake it up.
 
-## Status
-
-| Feature | USB cable | 2.4G dongle | Notes |
-|---|---|---|---|
-| Clock sync (`time`) | ✅ verified | ✅ verified | |
-| Lighting effect (`light`) | sent, not yet verified | untested | effect numbers not yet mapped to names |
-| System settings (`settings`) | untested | untested | order of the three lock flags and response-level range unverified |
-| Screen image/GIF (`screen`) | sent, not yet verified | not supported | the vendor app also disables it for 2.4G; `-bottom-up` / `-swap-bytes` exist in case orientation or colours are wrong |
-| Per-key RGB, key remapping | not implemented | | commands identified, payload not decoded |
-| Macros, firmware update | not planned | | |
-
-### Restoring the stock screen animation
+## Restoring the stock screen animation
 
 The factory animation ships inside the official installer, not in this repository. To extract it:
 
@@ -89,6 +79,10 @@ USB `05AC:024F`. All values in hex.
     04 02              end
     04 f0              commit (some commands)
 
+After each `04 xx` control step the host must read the feature report back until the keyboard
+marks it processed (byte 3 of the data becomes `01`); the payload packet is not acknowledged.
+Sending the next step earlier makes the keyboard silently drop the whole command.
+
 **2.4G dongle:** one 33-byte output report on the interface with usage page `FF60` and 32-byte
 reports: `00 <cmd> 10 00 <payload[0:28]> <checksum>`. The checksum is the low byte of the sum of
 all bytes. The keyboard acknowledges by echoing `<cmd> 10 00`.
@@ -97,8 +91,12 @@ all bytes. The keyboard acknowledges by echoing `<cmd> 10 00`.
 |---|---|---|---|
 | Clock | `28` (header `[8]=01`) | `0c` | `00 01 5a YY MM DD hh mm ss 00 weekday` (Sunday = 0), `aa 55` at [62] on the cable, at [14] on 2.4G |
 | Lighting | `13` (header `[8]=01`), then commit | `05` | `mode R G B 0 0 0 0 colorful brightness speed direction`, `aa 55` at [14] |
-| Settings | `17` (header `[2]=01 [8]=01`) | `07` | `00 01 lockA lockB lockC fn_toggle sleep 00 response`, `aa 55` at [14] |
+| Settings | `17` (header `[2]=01 [8]=01`) | `07` | `00 01 no_alt_tab no_alt_f4 no_win fn_toggle sleep 00 response`, `aa 55` at [14]; sleep: 0 off, 1 1 min, 2 5 min, 3 30 min |
 | Screen | `72` (header `[2]=slot [8:10]=chunks`) | n/a | data as 4096-byte output reports on the `FF68` interface |
+
+Lighting modes: 0 off, 1 rolling, 2 rotating, 3 explode, 4 launch, 5 ripples, 6 flowing,
+7 pulsating, 8 tilt, 9 shuttle, 10 static, 11 single-on, 12 single-off, 13 glittering, 14 falling,
+15 colourful, 16 breath, 17 spectrum, 18 outward, 19 scrolling (`preyon light -list`).
 
 Screen data: byte 0 = frame count (max 255), bytes 1..N = per-frame delay in 2 ms units,
 `FF` padding to 256 bytes, then 160x96 RGB565 little-endian frames, padded with `FF` to a multiple

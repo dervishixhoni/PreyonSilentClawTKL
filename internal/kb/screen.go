@@ -53,10 +53,10 @@ func (k *Keyboard) UploadScreen(blob []byte, slot byte, progress func(done, tota
 	hdr := make([]byte, 64)
 	hdr[0], hdr[1], hdr[2] = 0x04, 0x72, slot
 	hdr[8], hdr[9] = byte(chunks), byte(chunks>>8)
-	if err := k.feature([]byte{0x04, 0x18}); err != nil {
+	if err := k.feature([]byte{0x04, 0x18}, true); err != nil {
 		return err
 	}
-	if err := k.feature(hdr); err != nil {
+	if err := k.feature(hdr, true); err != nil {
 		return err
 	}
 	k.logf("data interface %s, %d chunks", data.Path, chunks)
@@ -85,5 +85,5 @@ func (k *Keyboard) UploadScreen(blob []byte, slot byte, progress func(done, tota
 			progress(c+1, chunks)
 		}
 	}
-	return k.feature([]byte{0x04, 0x02})
+	return k.feature([]byte{0x04, 0x02}, true)
 }

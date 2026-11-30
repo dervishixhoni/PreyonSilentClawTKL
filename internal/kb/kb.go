@@ -38,7 +38,8 @@ const (
 	usagePageDongle = 0xFF60 // 32-byte in/out reports (dongle), 64-byte on another iface
 	usagePageScreen = 0xFF68 // wired only: 4096-byte output reports (TFT data)
 
-	cmdDelay = 35 * time.Millisecond // <cmd_delaytime value="35"/> in the vendor layout
+	cmdDelay   = 35 * time.Millisecond // <cmd_delaytime value="35"/> in the vendor layout
+	ackTimeout = time.Second           // wired: max wait for the keyboard to process a step
 )
 
 type Mode int
@@ -180,7 +181,11 @@ func (k *Keyboard) SendFunc(build func() Command) error {
 	return k.sendWired(build())
 }
 
-func (k *Keyboard) feature(data []byte) error {
+// feature sends one 64-byte feature report. With ack set, it then polls the
+// feature report until the keyboard marks it processed: the firmware echoes
+// the report and sets byte 3 of the data (report byte 4) to 01 once done.
+// Sending the next step before that makes the keyboard drop the command.
+func (k *Keyboard) feature(data []byte, ack bool) error {
 	buf := make([]byte, 65)
 	copy(buf[1:], data)
 	k.logf("SET_FEATURE % x", buf)
@@ -191,7 +196,24 @@ func (k *Keyboard) feature(data []byte) error {
 		return fmt.Errorf("set feature: %w", err)
 	}
 	time.Sleep(cmdDelay)
-	return nil
+	if !ack {
+		return nil
+	}
+	deadline := time.Now().Add(ackTimeout)
+	for {
+		resp := make([]byte, 65)
+		if err := k.dev.GetFeature(resp); err != nil {
+			return fmt.Errorf("get feature: %w", err)
+		}
+		if resp[1] == buf[1] && resp[2] == buf[2] && resp[4] == 0x01 {
+			k.logf("ACK         % x", resp[:12])
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("no ACK from keyboard for command %02x %02x (last reply % x)", buf[1], buf[2], resp[1:12])
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func (k *Keyboard) sendWired(c Command) error {
@@ -200,14 +222,20 @@ func (k *Keyboard) sendWired(c Command) error {
 	for i, v := range c.WiredHeader {
 		hdr[i] = v
 	}
-	steps := [][]byte{{0x04, 0x18}, hdr, c.Data[:], {0x04, 0x02}}
-	if c.Commit {
-		steps = append(steps, []byte{0x04, 0xf0})
+	if err := k.feature([]byte{0x04, 0x18}, true); err != nil {
+		return err
 	}
-	for _, s := range steps {
-		if err := k.feature(s); err != nil {
-			return err
-		}
+	if err := k.feature(hdr, true); err != nil {
+		return err
+	}
+	if err := k.feature(c.Data[:], false); err != nil {
+		return err
+	}
+	if err := k.feature([]byte{0x04, 0x02}, true); err != nil {
+		return err
+	}
+	if c.Commit {
+		return k.feature([]byte{0x04, 0xf0}, false)
 	}
 	return nil
 }
