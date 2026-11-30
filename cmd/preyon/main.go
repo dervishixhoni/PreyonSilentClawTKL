@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"flag"
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -116,10 +117,10 @@ func main() {
 		return
 	}
 
-	run, ok := map[string]func(*kb.Keyboard, []string) error{
-		"time":     cmdTime,
-		"light":    cmdLight,
-		"settings": cmdSettings,
+	run, ok := map[string]func(*app, []string) error{
+		"time":     withKeyboard(cmdTime),
+		"light":    withKeyboard(cmdLight),
+		"settings": withKeyboard(cmdSettings),
 		"screen":   cmdScreen,
 	}[cmd]
 	if !ok {
@@ -127,11 +128,47 @@ func main() {
 		g.Usage()
 		os.Exit(2)
 	}
-	k, err := kb.Open(*devPath)
+	a := &app{verbose: *verbose, dry: *dry, devPath: *devPath, wait: *wait}
+	err := run(a, args)
+	a.close()
 	check(err)
-	defer k.Close()
-	k.Verbose, k.DryRun, k.Wait = *verbose, *dry, *wait
-	check(run(k, args))
+}
+
+// app holds the global flags and opens the keyboard only when a command needs it.
+type app struct {
+	verbose, dry bool
+	devPath      string
+	wait         time.Duration
+	k            *kb.Keyboard
+}
+
+func (a *app) keyboard() (*kb.Keyboard, error) {
+	if a.k != nil {
+		return a.k, nil
+	}
+	k, err := kb.Open(a.devPath)
+	if err != nil {
+		return nil, err
+	}
+	k.Verbose, k.DryRun, k.Wait = a.verbose, a.dry, a.wait
+	a.k = k
+	return k, nil
+}
+
+func (a *app) close() {
+	if a.k != nil {
+		a.k.Close()
+	}
+}
+
+func withKeyboard(f func(*kb.Keyboard, []string) error) func(*app, []string) error {
+	return func(a *app, args []string) error {
+		k, err := a.keyboard()
+		if err != nil {
+			return err
+		}
+		return f(k, args)
+	}
 }
 
 func check(err error) {
@@ -333,44 +370,88 @@ func parseOnOff(s string) (bool, error) {
 	return false, fmt.Errorf("want on or off, got %q", s)
 }
 
-func cmdScreen(k *kb.Keyboard, args []string) error {
+func cmdScreen(a *app, args []string) error {
 	f := flag.NewFlagSet("screen", flag.ExitOnError)
 	f.Usage = func() {
-		fmt.Fprint(os.Stderr, "Usage: preyon screen [flags] IMAGE\n  IMAGE: PNG, JPEG or (animated) GIF, scaled to 160x96\n\n")
+		fmt.Fprint(os.Stderr, "Usage: preyon screen [flags] IMAGE\n"+
+			"  IMAGE: PNG, JPEG or (animated) GIF, scaled to 160x96. USB cable only.\n\n")
 		f.PrintDefaults()
 	}
 	fit := f.String("fit", "contain", "scaling: contain (letterbox), cover (crop) or stretch")
-	delay := f.Int("delay", 100, "frame delay in ms for still images / override for GIFs if -force-delay")
+	delay := f.Int("delay", 100, "frame delay in ms for still images, or for every GIF frame with -force-delay")
 	force := f.Bool("force-delay", false, "use -delay for every GIF frame")
-	bottomUp := f.Bool("bottom-up", false, "send rows bottom-to-top (use if the image shows upside down)")
-	swap := f.Bool("swap-bytes", false, "big-endian RGB565 (use if colours are wrong)")
+	fps := f.Float64("fps", 0, "resample the animation to this frame rate (fewer frames, faster upload)")
+	maxFrames := f.Int("max-frames", screen.MaxFrames, "keep at most this many evenly spaced frames (1-255)")
+	preview := f.String("preview", "", "write what would be uploaded to this GIF file and exit (no upload)")
 	slot := f.Int("slot", 1, "screen slot (the vendor app uses 1)")
 	f.Parse(args)
 	if f.NArg() != 1 {
 		f.Usage()
 		os.Exit(2)
 	}
-	if k.Mode != kb.Wired && !k.DryRun {
-		return fmt.Errorf("screen upload only works over the USB cable (the vendor app disables it for 2.4G)")
+	if err := inRange("max-frames", *maxFrames, 1, screen.MaxFrames); err != nil {
+		return err
 	}
+
+	// check the connection before spending time on the image
+	var k *kb.Keyboard
+	if *preview == "" {
+		var err error
+		if k, err = a.keyboard(); err != nil {
+			return err
+		}
+		if k.Mode != kb.Wired && !k.DryRun {
+			return fmt.Errorf("screen upload only works over the USB cable (the vendor app disables it for 2.4G)")
+		}
+	}
+
 	frames, err := screen.Load(f.Arg(0), *delay, *fit)
 	if err != nil {
 		return err
 	}
-	if len(frames) > screen.MaxFrames {
-		fmt.Printf("note: %d frames, only the first %d are uploaded\n", len(frames), screen.MaxFrames)
-		frames = frames[:screen.MaxFrames]
-	}
+	loaded, loadedMs := len(frames), screen.TotalMs(frames)
 	if *force {
 		for i := range frames {
 			frames[i].DelayMs = *delay
 		}
 	}
-	blob, err := screen.Encode(frames, screen.Options{BottomUp: *bottomUp, SwapBytes: *swap})
+	if *fps > 0 {
+		frames = screen.Resample(frames, *fps)
+	}
+	frames = screen.Limit(frames, *maxFrames)
+	if n := screen.ClampDelays(frames); n > 0 {
+		fmt.Printf("note: %d frame delay(s) clamped to %d-%d ms\n", n, screen.MinDelayMs, screen.MaxDelayMs)
+	}
+	if len(frames) != loaded {
+		fmt.Printf("frames: %d -> %d (loop %d ms -> %d ms)\n", loaded, len(frames), loadedMs, screen.TotalMs(frames))
+	}
+
+	if *preview != "" {
+		out, err := os.Create(*preview)
+		if err != nil {
+			return err
+		}
+		if err := screen.WritePreview(out, frames); err != nil {
+			out.Close()
+			return err
+		}
+		if err := out.Close(); err != nil {
+			return err
+		}
+		blob, err := screen.Encode(frames)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("preview written to %s: %d frame(s), %d ms loop; upload would be %d KiB, about %s\n",
+			*preview, len(frames), screen.TotalMs(frames), len(blob)/1024, eta(screen.UploadSeconds(len(blob))))
+		return nil
+	}
+
+	blob, err := screen.Encode(frames)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("uploading %d frame(s), %d bytes\n", len(frames), len(blob))
+	fmt.Printf("uploading %d frame(s), %d KiB, about %s\n", len(frames), len(blob)/1024, eta(screen.UploadSeconds(len(blob))))
 	err = k.UploadScreen(blob, byte(*slot), func(done, total int) {
 		fmt.Printf("\r%3d%%", done*100/total)
 	})
@@ -379,4 +460,11 @@ func cmdScreen(k *kb.Keyboard, args []string) error {
 		fmt.Println("done")
 	}
 	return err
+}
+
+func eta(sec float64) string {
+	if sec < 60 {
+		return fmt.Sprintf("%.0fs", math.Ceil(sec))
+	}
+	return fmt.Sprintf("%dm%02ds", int(sec)/60, int(sec)%60)
 }

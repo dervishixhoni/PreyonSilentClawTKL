@@ -6,7 +6,7 @@
 //	[1+i]        delay of frame i in 2 ms units (min 1)
 //	...          0xFF padding up to HeaderLen
 //	HeaderLen+   frames, each Width*Height RGB565 pixels, little-endian,
-//	             row-major (top row first unless BottomUp)
+//	             row-major, top row first
 //	...          0xFF padding up to a multiple of 4096
 package screen
 
@@ -35,12 +35,6 @@ const (
 type Frame struct {
 	Img     image.Image // already Width x Height
 	DelayMs int
-}
-
-type Options struct {
-	BottomUp  bool // store rows bottom-to-top (Windows DIB order)
-	SwapBytes bool // big-endian RGB565
-	Fit       string
 }
 
 // Load reads a PNG/JPEG (one frame) or GIF (animated) file and scales it.
@@ -151,7 +145,7 @@ func scale(src image.Image, fit string) image.Image {
 }
 
 // Encode builds the upload blob, padded to a multiple of ChunkSize.
-func Encode(frames []Frame, o Options) ([]byte, error) {
+func Encode(frames []Frame) ([]byte, error) {
 	if len(frames) == 0 {
 		return nil, errors.New("no frames")
 	}
@@ -168,25 +162,22 @@ func Encode(frames []Frame, o Options) ([]byte, error) {
 	}
 	buf[0] = byte(len(frames))
 	for i, f := range frames {
-		d := f.DelayMs / 2
-		buf[1+i] = byte(max(1, min(255, d)))
+		buf[1+i] = byte(KeyboardDelayMs(f.DelayMs) / 2)
 		off := HeaderLen + i*Width*Height*2
-		for row := 0; row < Height; row++ {
-			y := row
-			if o.BottomUp {
-				y = Height - 1 - row
-			}
+		for y := 0; y < Height; y++ {
 			for x := 0; x < Width; x++ {
 				r, g, b, _ := f.Img.At(x, y).RGBA()
 				px := uint16(r>>8&0xf8)<<8 | uint16(g>>8&0xfc)<<3 | uint16(b>>8)>>3
-				lo, hi := byte(px), byte(px>>8)
-				if o.SwapBytes {
-					lo, hi = hi, lo
-				}
-				buf[off], buf[off+1] = lo, hi
+				buf[off], buf[off+1] = byte(px), byte(px>>8) // little-endian
 				off += 2
 			}
 		}
 	}
 	return buf, nil
+}
+
+// UploadSeconds estimates the upload time over the cable (~150 ms per 4 KiB
+// chunk, measured).
+func UploadSeconds(blobLen int) float64 {
+	return float64(blobLen/ChunkSize) * 0.15
 }
