@@ -90,7 +90,7 @@ jobs:
       GOMODCACHE: /var/cache/preyon-go/mod
     steps:
       - name: Install build dependencies
-        run: pacman -Syu --noconfirm --needed base-devel git go gtk4 libadwaita github-cli
+        run: pacman -Syu --noconfirm --needed base-devel git go gtk4 libadwaita libgirepository github-cli
 
       - uses: actions/checkout@v4
         with:

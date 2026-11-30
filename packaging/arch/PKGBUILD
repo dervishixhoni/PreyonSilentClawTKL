@@ -9,7 +9,7 @@ pkgdesc='Clock, lighting, settings and screen images for the PREYON Silent Claw 
 arch=(x86_64)
 url='https://github.com/dervishixhoni/PreyonSilentClawTKL'
 license=(MIT)
-makedepends=(go git gtk4 libadwaita)
+makedepends=(go git gtk4 libadwaita libgirepository)
 options=(!debug)
 
 _root="$(realpath "${startdir}/../..")"
@@ -56,7 +56,7 @@ package_preyon() {
 
 package_preyon-gtk() {
 	pkgdesc='GTK app for the PREYON Silent Claw TKL keyboard: clock, lighting, settings, screen images'
-	depends=(glibc glib2 gtk4 libadwaita cairo)
+	depends=(glibc glib2 gtk4 libadwaita libgirepository cairo pango gdk-pixbuf2 graphene harfbuzz vulkan-icd-loader)
 	optdepends=('polkit: set up keyboard access from the app')
 
 	local id=io.github.dervishixhoni.Preyon
