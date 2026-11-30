@@ -251,7 +251,7 @@ func cmdSettings(k *kb.Keyboard, args []string) error {
 		f.PrintDefaults()
 	}
 	sleep := f.String("sleep", sleepNames[clamp(s.Sleep, 0, 3)], "sleep timeout: off, 1m, 5m, 30m")
-	f.IntVar(&s.ResponseLevel, "response", s.ResponseLevel, "key response time level (1 = fastest)")
+	f.IntVar(&s.ResponseLevel, "response", s.ResponseLevel, "key response (debounce) level 1-5, 1 = fastest")
 	fn := f.String("fn", map[bool]string{false: "momentary", true: "toggle"}[s.FnToggle], "Fn layer switch function: momentary or toggle (no visible effect on the built-in Fn shortcuts)")
 	win := f.String("win-lock", onOff(s.DisableWin), "disable Windows key: on/off")
 	altf4 := f.String("altf4-lock", onOff(s.DisableAltF4), "disable Alt+F4: on/off")
@@ -289,6 +289,9 @@ func cmdSettings(k *kb.Keyboard, args []string) error {
 			return fmt.Errorf("-%s: %w", p.name, err)
 		}
 		*p.dst = b
+	}
+	if err := inRange("response", s.ResponseLevel, 1, 5); err != nil {
+		return err
 	}
 	if err := k.Send(kb.SystemSettings(s)); err != nil {
 		return err
@@ -346,6 +349,9 @@ func cmdScreen(k *kb.Keyboard, args []string) error {
 	if f.NArg() != 1 {
 		f.Usage()
 		os.Exit(2)
+	}
+	if k.Mode != kb.Wired && !k.DryRun {
+		return fmt.Errorf("screen upload only works over the USB cable (the vendor app disables it for 2.4G)")
 	}
 	frames, err := screen.Load(f.Arg(0), *delay, *fit)
 	if err != nil {
