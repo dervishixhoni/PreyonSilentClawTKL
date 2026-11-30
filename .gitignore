@@ -1,4 +1,5 @@
 /preyon
+/preyon-gtk
 /dist/
 
 # vendor artwork extracted from the official installer - do not commit

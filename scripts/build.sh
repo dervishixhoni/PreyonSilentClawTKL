@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a static linux/amd64 release archive into dist/.
+# Build the CLI (static linux/amd64) into a release archive in dist/.
 # Usage: scripts/build.sh [version]   (default: git describe, or "dev")
 set -euo pipefail
 
@@ -9,7 +9,7 @@ version="${1:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
 name="preyon-${version}-linux-amd64"
 out="dist/${name}"
 
-rm -rf dist
+rm -rf "${out}" "dist/${name}.tar.gz"
 mkdir -p "${out}"
 
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
@@ -18,6 +18,5 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
 cp README.md LICENSE "${out}/"
 
 tar -C dist -czf "dist/${name}.tar.gz" "${name}"
-(cd dist && sha256sum "${name}.tar.gz" > SHA256SUMS)
 
 echo "built dist/${name}.tar.gz"

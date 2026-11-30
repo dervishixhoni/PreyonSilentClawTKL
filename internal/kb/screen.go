@@ -86,12 +86,10 @@ func (k *Keyboard) UploadScreen(ctx context.Context, blob []byte, slot byte, pro
 		if err != nil {
 			return fmt.Errorf("chunk %d reply: %w", c, err)
 		}
-		if k.Verbose {
-			if resp == nil {
-				fmt.Printf("chunk %d: no reply\n", c)
-			} else {
-				fmt.Printf("chunk %d: reply % x\n", c, resp[:min(len(resp), 16)])
-			}
+		if resp == nil {
+			k.logf("chunk %d: no reply", c)
+		} else {
+			k.logf("chunk %d: reply % x", c, resp[:min(len(resp), 16)])
 		}
 		if progress != nil {
 			progress(c+1, chunks)

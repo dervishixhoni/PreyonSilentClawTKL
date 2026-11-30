@@ -99,18 +99,24 @@ func to565(c color.Color) color.RGBA {
 	return color.RGBA{r5<<3 | r5>>2, g6<<2 | g6>>4, b5<<3 | b5>>2, 0xff}
 }
 
+// PreviewImage returns a frame with the colours the screen will show.
+func PreviewImage(img image.Image) *image.RGBA {
+	rgb := image.NewRGBA(image.Rect(0, 0, Width, Height))
+	for y := 0; y < Height; y++ {
+		for x := 0; x < Width; x++ {
+			rgb.SetRGBA(x, y, to565(img.At(x, y)))
+		}
+	}
+	return rgb
+}
+
 // WritePreview writes the frames as an animated GIF at screen resolution, with
 // RGB565 colours and keyboard timing. GIF delays are in 10 ms units, so very
 // short delays are approximate; GIF's 256-colour palette adds dithering.
 func WritePreview(w io.Writer, frames []Frame) error {
 	g := &gif.GIF{}
 	for _, f := range frames {
-		rgb := image.NewRGBA(image.Rect(0, 0, Width, Height))
-		for y := 0; y < Height; y++ {
-			for x := 0; x < Width; x++ {
-				rgb.SetRGBA(x, y, to565(f.Img.At(x, y)))
-			}
-		}
+		rgb := PreviewImage(f.Img)
 		p := image.NewPaletted(rgb.Bounds(), palette.Plan9)
 		draw.FloydSteinberg.Draw(p, p.Bounds(), rgb, image.Point{})
 		g.Image = append(g.Image, p)

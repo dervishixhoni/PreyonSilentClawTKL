@@ -8,10 +8,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  build:
+  cli:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write # publish releases on v* tags
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,18 +22,59 @@ jobs:
       - name: Check
         run: scripts/check.sh
 
-      - name: Build linux/amd64
+      - name: Build CLI
         run: scripts/build.sh
 
       - uses: actions/upload-artifact@v4
         with:
-          name: preyon-linux-amd64
-          path: |
-            dist/*.tar.gz
-            dist/SHA256SUMS
+          name: preyon-cli
+          path: dist/*.tar.gz
+
+  gtk:
+    runs-on: ubuntu-latest
+    # Fedora ships a current libadwaita; gotk4-adwaita targets recent versions
+    container: fedora:latest
+    steps:
+      - name: Install build dependencies
+        run: dnf install -y gcc git tar gzip gtk4-devel libadwaita-devel
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod # build cache keeps the slow GTK binding compile
+
+      - name: Check
+        run: scripts/check.sh gtk
+
+      - name: Build GUI
+        run: scripts/build-gtk.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preyon-gtk
+          path: dist/*.tar.gz
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [cli, gtk]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+
+      - name: Checksums
+        run: sha256sum *.tar.gz > SHA256SUMS
 
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/SHA256SUMS --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" *.tar.gz SHA256SUMS --repo "$GITHUB_REPOSITORY" --generate-notes
