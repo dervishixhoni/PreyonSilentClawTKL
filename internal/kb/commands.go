@@ -129,7 +129,13 @@ func SystemSettings(s Settings) Command {
 	c.Data[5] = b2i(s.FnToggle)
 	c.Data[6] = byte(s.Sleep)
 	c.Data[8] = byte(s.ResponseLevel)
-	c.Data[14], c.Data[15] = 0xaa, 0x55
+
+	// dongle: terminator at offset 14 (app 0x4144a0)
+	d := c.Data
+	d[14], d[15] = 0xaa, 0x55
+	c.DongleData = &d
+	// wired: terminator at the end of the packet (app 0x414416)
+	c.Data[62], c.Data[63] = 0xaa, 0x55
 	return c
 }
 

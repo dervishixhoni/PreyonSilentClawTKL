@@ -205,9 +205,15 @@ func (k *Keyboard) feature(data []byte, ack bool) error {
 		if err := k.dev.GetFeature(resp); err != nil {
 			return fmt.Errorf("get feature: %w", err)
 		}
-		if resp[1] == buf[1] && resp[2] == buf[2] && resp[4] == 0x01 {
-			k.logf("ACK         % x", resp[:12])
-			return nil
+		if resp[1] == buf[1] && resp[2] == buf[2] {
+			switch resp[4] {
+			case 0x01:
+				k.logf("ACK         % x", resp[:12])
+				return nil
+			case 0xff:
+				k.logf("NAK         % x", resp[:12])
+				return fmt.Errorf("%w for command %02x %02x", errNAK, buf[1], buf[2])
+			}
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("no ACK from keyboard for command %02x %02x (last reply % x)", buf[1], buf[2], resp[1:12])
@@ -216,7 +222,26 @@ func (k *Keyboard) feature(data []byte, ack bool) error {
 	}
 }
 
+// errNAK: the keyboard marked a step as failed (ff). This happens
+// intermittently on the first command after the keyboard has been idle;
+// repeating the whole transaction works.
+var errNAK = errors.New("keyboard rejected the command (NAK)")
+
+const wiredAttempts = 3
+
 func (k *Keyboard) sendWired(c Command) error {
+	var err error
+	for attempt := 1; attempt <= wiredAttempts; attempt++ {
+		if err = k.sendWiredOnce(c); !errors.Is(err, errNAK) {
+			return err
+		}
+		k.logf("retrying (%d/%d): %v", attempt, wiredAttempts, err)
+		time.Sleep(200 * time.Millisecond)
+	}
+	return err
+}
+
+func (k *Keyboard) sendWiredOnce(c Command) error {
 	hdr := make([]byte, 64)
 	hdr[0], hdr[1] = 0x04, c.WiredCmd
 	for i, v := range c.WiredHeader {
