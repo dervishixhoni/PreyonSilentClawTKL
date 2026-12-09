@@ -35,8 +35,8 @@ build() {
 	cd "${_root}"
 	export CGO_CPPFLAGS="${CPPFLAGS}" CGO_CFLAGS="${CFLAGS}" CGO_CXXFLAGS="${CXXFLAGS}" CGO_LDFLAGS="${LDFLAGS}"
 	export GOFLAGS="-buildmode=pie -trimpath -mod=readonly -modcacherw"
-	CGO_ENABLED=0 go build -o "${srcdir}/preyon" ./cmd/preyon
-	CGO_ENABLED=1 go build -o "${srcdir}/preyon-gtk" ./cmd/preyon-gtk
+	CGO_ENABLED=0 go build -ldflags="-X main.version=${pkgver}" -o "${srcdir}/preyon" ./cmd/preyon
+	CGO_ENABLED=1 go build -ldflags="-X main.version=${pkgver}" -o "${srcdir}/preyon-gtk" ./cmd/preyon-gtk
 }
 
 check() {
