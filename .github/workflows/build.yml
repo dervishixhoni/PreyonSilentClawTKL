@@ -2,6 +2,9 @@ name: build
 
 on:
   push:
+    # main builds save the Go caches: a cache saved under a PR or tag ref is only visible to that
+    # ref, while one saved on the default branch is restored by every PR and tag build
+    branches: [main]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -69,8 +72,8 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /tmp/preyon-go # keeps the slow GTK binding compile
-          key: go-gtk-fedora45-${{ hashFiles('go.mod', 'go.sum') }}
-          restore-keys: go-gtk-fedora45-
+          key: go-gtk-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-gtk-
 
       - name: Check
         run: scripts/check.sh gtk
@@ -106,6 +109,34 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/release.sh "$GITHUB_REF_NAME" dist
+
+  # main only: build the Arch packages unsigned, which warms the arch-go cache for tag builds and
+  # catches PKGBUILD breakage before a release
+  pacman-check:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [cli, gtk]
+    runs-on: ubuntu-latest
+    container: archlinux:base-20261206.0.635019@sha256:7ce4d7b3fadf988721f261c0905557907eaa30f6edc3ada279b0515cdfe567bc
+    env:
+      GOCACHE: /var/cache/preyon-go/build
+      GOMODCACHE: /var/cache/preyon-go/mod
+      GOTOOLCHAIN: auto
+    steps:
+      - name: Install build dependencies
+        run: pacman -Syu --noconfirm --needed base-devel git go gtk4 libadwaita libgirepository
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /var/cache/preyon-go
+          key: arch-go-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: arch-go-
+
+      - name: Build unsigned packages
+        run: scripts/build-arch-repo.sh dist/arch --unsigned
 
   pacman-repo:
     if: startsWith(github.ref, 'refs/tags/v')
