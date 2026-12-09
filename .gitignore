@@ -13,3 +13,6 @@
 /packaging/arch/pkg/
 /packaging/arch/*.pkg.tar.*
 /packaging/arch/*.log
+
+# Python bytecode from the maintenance script
+__pycache__/

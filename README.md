@@ -170,6 +170,27 @@ of 4096.
 
 More detail is in the package docs of `internal/kb` and `internal/screen`.
 
+## Automated maintenance
+
+`.github/workflows/dependency-maintenance.yml` runs every Monday at 06:00 UTC (or by hand, with a
+dry-run option):
+
+- scans every package with `govulncheck`, including the Go standard library;
+- updates the Go modules, the `toolchain` line in `go.mod` to the latest Go release, gotk4 and
+  gotk4-adwaita to their default branch (their tags lag behind), the pinned GitHub Actions and the
+  pinned container images;
+- checks each update with `scripts/check.sh` and `scripts/check.sh gtk`, and opens one
+  `chore/dependency-updates` PR with everything that passes;
+- merges the PR once the `build` workflow passes, by fast-forwarding `main` to the checked commit
+  (never through GitHub's merge, so the commit keeps the bot's identity), then pushes the next
+  patch version as a lightweight tag, which
+  publishes the release and the pacman repository. Updates that only touch CI are merged without
+  a release.
+
+Held-back updates and vulnerabilities that no update fixes are tracked in issues labelled
+`action-needed`. The workflow needs a `MAINTENANCE_TOKEN` secret: a fine-grained token for this
+repository with Contents, Workflows and Pull requests set to read and write.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
