@@ -6,17 +6,30 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   cli:
     runs-on: ubuntu-latest
+    env:
+      GOMODCACHE: /tmp/preyon-go/mod
+      GOCACHE: /tmp/preyon-go/build
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # git describe needs tags
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false # cached below with a key of its own (the gtk job caches the GTK bindings)
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /tmp/preyon-go
+          key: go-cli-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-cli-
 
       - name: Check
         run: scripts/check.sh
@@ -24,29 +37,40 @@ jobs:
       - name: Build CLI
         run: scripts/build.sh
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: preyon-cli
           path: dist/*.tar.gz
+          if-no-files-found: error
 
   gtk:
     runs-on: ubuntu-latest
     # Fedora ships a current libadwaita; gotk4-adwaita targets recent versions
-    container: fedora:latest
+    container: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+    env:
+      GOMODCACHE: /tmp/preyon-go/mod
+      GOCACHE: /tmp/preyon-go/build
     steps:
       - name: Install build dependencies
         run: dnf install -y gcc git tar gzip gtk4-devel libadwaita-devel
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Trust the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod # build cache keeps the slow GTK binding compile
+          go-version-file: go.mod
+          cache: false
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /tmp/preyon-go # keeps the slow GTK binding compile
+          key: go-gtk-fedora45-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-gtk-fedora45-
 
       - name: Check
         run: scripts/check.sh gtk
@@ -54,21 +78,26 @@ jobs:
       - name: Build GUI
         run: scripts/build-gtk.sh
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: preyon-gtk
           path: dist/*.tar.gz
+          if-no-files-found: error
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [cli, gtk]
     runs-on: ubuntu-latest
+    # one release at a time; a queued one waits instead of cancelling
+    concurrency:
+      group: release
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
@@ -82,24 +111,30 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [cli, gtk] # publish only after the checks pass
     runs-on: ubuntu-latest
-    container: archlinux:latest
+    # publish-arch-repo.sh deletes assets that are not in its build, so two
+    # runs at once could remove each other's packages
+    concurrency:
+      group: pacman-repo
+      cancel-in-progress: false
+    container: archlinux:base-20261206.0.635019@sha256:7ce4d7b3fadf988721f261c0905557907eaa30f6edc3ada279b0515cdfe567bc
     permissions:
       contents: write
     env:
       GOCACHE: /var/cache/preyon-go/build
       GOMODCACHE: /var/cache/preyon-go/mod
+      GOTOOLCHAIN: auto # build with the toolchain go.mod names, even if Arch's go is older
     steps:
       - name: Install build dependencies
         run: pacman -Syu --noconfirm --needed base-devel git go gtk4 libadwaita libgirepository github-cli
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the package version comes from git describe
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /var/cache/preyon-go # keeps the slow GTK binding compile
-          key: arch-go-${{ hashFiles('go.sum') }}
+          key: arch-go-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: arch-go-
 
       - name: Build and sign

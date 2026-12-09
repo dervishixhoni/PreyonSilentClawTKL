@@ -3,6 +3,8 @@ package lock
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -28,4 +30,20 @@ func TestAcquireWaitsForHolder(t *testing.T) {
 		t.Fatalf("Acquire after release: %v", err)
 	}
 	second.Release()
+}
+
+func TestPathWithoutRuntimeDir(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	p, err := Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(filepath.Dir(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := fi.Mode().Perm(); perm != 0o700 {
+		t.Fatalf("lock directory mode %o, want 700", perm)
+	}
 }

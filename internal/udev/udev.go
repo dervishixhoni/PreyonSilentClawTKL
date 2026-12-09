@@ -118,11 +118,13 @@ func Install(path string, rules []string) (added, removed []string, err error) {
 	return added, removed, nil
 }
 
-// Reload asks udev to reload its rules and re-apply them to hidraw devices.
+// Reload asks udev to reload its rules and re-apply them to hidraw devices,
+// and waits until the new permissions are in place.
 func Reload() error {
 	for _, args := range [][]string{
 		{"control", "--reload"},
 		{"trigger", "--action=change", "--subsystem-match=hidraw"},
+		{"settle", "--timeout=10"},
 	} {
 		if out, err := exec.Command("udevadm", args...).CombinedOutput(); err != nil {
 			return fmt.Errorf("udevadm %s: %v: %s", strings.Join(args, " "), err, out)

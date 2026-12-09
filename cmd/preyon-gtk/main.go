@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"syscall"
 
 	"github.com/diamondburned/gotk4-adwaita/pkg/adw"
 	"github.com/diamondburned/gotk4/pkg/gio/v2"
@@ -21,7 +23,14 @@ import (
 
 const appID = "io.github.dervishixhoni.Preyon"
 
+// version is set at build time with -ldflags "-X main.version=...".
+var version = "dev"
+
 func main() {
+	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "-version") {
+		fmt.Println("preyon-gtk", version)
+		return
+	}
 	// Run as root via pkexec from the "Set up access" banner; no GTK here.
 	if len(os.Args) == 2 && os.Args[1] == "--setup-udev" {
 		res, err := udev.Setup(udev.DefaultPath)
@@ -177,6 +186,12 @@ func (w *window) setupAccess() {
 		w.toast("Cannot find the preyon-gtk executable")
 		return
 	}
+	exe, safe := setupBinary(exe)
+	if !safe {
+		// e.g. scripts/install-gtk.sh puts it in ~/.local/bin, where any program
+		// running as this user could replace what pkexec then runs as root
+		w.toast("Note: running a preyon-gtk that is not root-owned as root; install the package to avoid this")
+	}
 	w.banner.SetSensitive(false)
 	go func() {
 		out, err := exec.Command("pkexec", exe, "--setup-udev").CombinedOutput()
@@ -190,4 +205,29 @@ func (w *window) setupAccess() {
 			w.refreshStatus()
 		})
 	}()
+}
+
+// setupBinary picks the program pkexec runs as root: this executable if only
+// root can modify it, otherwise an installed root-owned preyon-gtk, otherwise
+// this executable (safe is then false).
+func setupBinary(exe string) (path string, safe bool) {
+	if p, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = p
+	}
+	for _, p := range []string{exe, "/usr/bin/preyon-gtk", "/usr/local/bin/preyon-gtk"} {
+		if rootOnly(p) && rootOnly(filepath.Dir(p)) {
+			return p, true
+		}
+	}
+	return exe, false
+}
+
+// rootOnly reports whether path is owned by root and not writable by group or others.
+func rootOnly(path string) bool {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && st.Uid == 0 && fi.Mode().Perm()&0o022 == 0
 }

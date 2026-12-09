@@ -20,7 +20,7 @@ rm -rf "${out}"
 mkdir -p "${out}"
 
 # --- build -------------------------------------------------------------------
-build_env=(PKGDEST="${out}" GOCACHE="${GOCACHE:-}" GOMODCACHE="${GOMODCACHE:-}")
+build_env=(PKGDEST="${out}" GOCACHE="${GOCACHE:-}" GOMODCACHE="${GOMODCACHE:-}" GOTOOLCHAIN="${GOTOOLCHAIN:-}")
 if [ "$(id -u)" -eq 0 ]; then
 	id builder >/dev/null 2>&1 || useradd -m builder
 	chown -R builder: "${root}" "${out}"
