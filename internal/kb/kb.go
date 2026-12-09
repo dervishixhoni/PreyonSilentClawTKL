@@ -95,34 +95,48 @@ func Open(path string) (*Keyboard, error) {
 		return nil, errors.New("keyboard not found (05AC:024F). Is it connected, and is hid_apple loaded?")
 	}
 	k := &Keyboard{Wait: 60 * time.Second}
-	if strings.Contains(infos[0].Product, "2.4G") {
-		k.Mode = Dongle
-	}
+	// The mode comes from the interface actually used: with the cable and the
+	// dongle both plugged in, the cable is preferred (it can also upload the
+	// screen), whichever hidraw node happens to be listed first.
 	found := false
-	for _, i := range infos {
-		if path != "" && i.Path == path {
-			k.Info, found = i, true
-			break
+	if path != "" {
+		for _, i := range infos {
+			if i.Path == path {
+				k.Info, found = i, true
+				if isDongle(i) {
+					k.Mode = Dongle
+				}
+				break
+			}
 		}
-		if path != "" {
-			continue
+	} else {
+		for _, i := range infos {
+			if !isDongle(i) && i.UsagePage() == usagePageWired {
+				k.Info, found = i, true
+				break
+			}
 		}
-		up := i.UsagePage()
-		if k.Mode == Wired && up == usagePageWired {
-			k.Info, found = i, true
-			break
+		if !found {
+			// dongle: the 0xFF60 interface with 32-byte reports (iface 3); iface 4 is 64-byte
+			for _, i := range infos {
+				if isDongle(i) && i.UsagePage() == usagePageDongle && reportCount(i.Descriptor) == 32 {
+					k.Info, found, k.Mode = i, true, Dongle
+					break
+				}
+			}
 		}
-		// dongle: the 0xFF60 interface with 32-byte reports (iface 3); iface 4 is 64-byte
-		if k.Mode == Dongle && up == usagePageDongle && reportCount(i.Descriptor) == 32 {
-			k.Info, found = i, true
-			break
-		}
+	}
+	if !found && path != "" {
+		return nil, fmt.Errorf("%s is not an interface of the keyboard", path)
 	}
 	if !found {
-		return nil, fmt.Errorf("no control interface found for %s mode", k.Mode)
+		return nil, errors.New("no control interface found for the cable or the dongle")
 	}
 	return k, nil
 }
+
+// isDongle reports whether an interface belongs to the 2.4G receiver.
+func isDongle(i hidraw.Info) bool { return strings.Contains(i.Product, "2.4G") }
 
 // reportCount returns the first Report Count value in a descriptor.
 func reportCount(d []byte) int {

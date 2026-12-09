@@ -36,7 +36,7 @@ func (k *Keyboard) UploadScreen(ctx context.Context, blob []byte, slot byte, pro
 		return err
 	}
 	for _, i := range infos {
-		if i.UsagePage() == usagePageScreen {
+		if !isDongle(i) && i.UsagePage() == usagePageScreen {
 			data = i
 		}
 	}
@@ -68,9 +68,7 @@ func (k *Keyboard) UploadScreen(ctx context.Context, blob []byte, slot byte, pro
 	k.logf("data interface %s, %d chunks", data.Path, chunks)
 	for c := 0; c < chunks; c++ {
 		if ctx.Err() != nil {
-			if err := k.feature([]byte{0x04, 0x02}, false); err != nil {
-				k.logf("end after cancel: %v", err)
-			}
+			k.abortUpload("cancel")
 			return fmt.Errorf("upload cancelled after %d of %d chunks: %w", c, chunks, ctx.Err())
 		}
 		report := make([]byte, 1+screenChunk)
@@ -79,11 +77,13 @@ func (k *Keyboard) UploadScreen(ctx context.Context, blob []byte, slot byte, pro
 			continue
 		}
 		if err := dev.Write(report); err != nil {
+			k.abortUpload("error")
 			return fmt.Errorf("chunk %d: %w", c, err)
 		}
 		// the app waits up to 300 ms for an input report after each chunk
 		resp, err := dev.Read(300 * time.Millisecond)
 		if err != nil {
+			k.abortUpload("error")
 			return fmt.Errorf("chunk %d reply: %w", c, err)
 		}
 		if resp == nil {
@@ -96,4 +96,13 @@ func (k *Keyboard) UploadScreen(ctx context.Context, blob []byte, slot byte, pro
 		}
 	}
 	return k.feature([]byte{0x04, 0x02}, true)
+}
+
+// abortUpload sends the end step after an interrupted transfer so the keyboard
+// leaves its upload screen if it can. Best effort: the keyboard does not
+// acknowledge it, and after an unplug the write fails too.
+func (k *Keyboard) abortUpload(why string) {
+	if err := k.feature([]byte{0x04, 0x02}, false); err != nil {
+		k.logf("end after %s: %v", why, err)
+	}
 }

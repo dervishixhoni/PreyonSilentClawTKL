@@ -62,8 +62,9 @@ build compiles the GTK bindings and takes several minutes:
     make install-gtk          # ~/.local/bin/preyon-gtk + desktop entry + icon
     scripts/install-gtk.sh --uninstall
 
-The CLI and the GUI can run at the same time: a lock file (`$XDG_RUNTIME_DIR/preyon.lock`) makes one
-wait while the other talks to the keyboard, since interleaved commands would be dropped.
+The CLI and the GUI can run at the same time: a lock file (`$XDG_RUNTIME_DIR/preyon.lock`, or
+`~/.cache/preyon/preyon.lock` when that is unset) makes one wait while the other talks to the
+keyboard, since interleaved commands would be dropped. `preyon -version` prints the version.
 
 ## Usage
 

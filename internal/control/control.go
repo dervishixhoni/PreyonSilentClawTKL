@@ -53,7 +53,7 @@ func (c *Controller) Status() (Status, error) {
 	if err != nil {
 		return Status{Interfaces: infos}, err
 	}
-	st := Status{Connected: true, Mode: k.Mode, Product: infos[0].Product, Interfaces: infos}
+	st := Status{Connected: true, Mode: k.Mode, Product: k.Info.Product, Interfaces: infos}
 	if d, err := hidraw.Open(k.Info.Path); err == nil {
 		d.Close()
 		st.Accessible = true
@@ -111,10 +111,13 @@ func (c *Controller) SetLight(ctx context.Context, l kb.Light) error {
 	if err := ValidateLight(l); err != nil {
 		return err
 	}
-	if err := c.withKeyboard(ctx, func(k *kb.Keyboard) error { return k.Send(ctx, kb.LightMode(l)) }); err != nil {
-		return err
-	}
-	return c.save(func(s *state.State) { s.Light = l })
+	// saved under the keyboard lock, so the state matches the last write
+	return c.withKeyboard(ctx, func(k *kb.Keyboard) error {
+		if err := k.Send(ctx, kb.LightMode(l)); err != nil {
+			return err
+		}
+		return c.save(func(s *state.State) { s.Light = l })
+	})
 }
 
 // ValidateSettings checks the ranges the keyboard accepts.
@@ -130,10 +133,12 @@ func (c *Controller) SetSettings(ctx context.Context, s kb.Settings) error {
 	if err := ValidateSettings(s); err != nil {
 		return err
 	}
-	if err := c.withKeyboard(ctx, func(k *kb.Keyboard) error { return k.Send(ctx, kb.SystemSettings(s)) }); err != nil {
-		return err
-	}
-	return c.save(func(st *state.State) { st.Settings = s })
+	return c.withKeyboard(ctx, func(k *kb.Keyboard) error {
+		if err := k.Send(ctx, kb.SystemSettings(s)); err != nil {
+			return err
+		}
+		return c.save(func(st *state.State) { st.Settings = s })
+	})
 }
 
 func (c *Controller) save(update func(*state.State)) error {

@@ -26,7 +26,13 @@ type screenPage struct {
 	prepared *control.Prepared
 	gen      int // bumped on every new preview; stale work and timers stop
 
+	// one PrepareScreen runs at a time; changes made meanwhile are prepared
+	// once it finishes (only the newest generation is shown)
+	preparing bool
+	pending   bool
+
 	fileRow   *adw.ActionRow
+	choose    *gtk.Button
 	picture   *gtk.Picture
 	info      *gtk.Label
 	fit       *adw.ComboRow
@@ -50,10 +56,10 @@ func newScreenPage(w *window) gtk.Widgetter {
 	p.fileRow = adw.NewActionRow()
 	p.fileRow.SetTitle("File")
 	p.fileRow.SetSubtitle("None chosen")
-	choose := gtk.NewButtonWithLabel("Choose…")
-	choose.SetVAlign(gtk.AlignCenter)
-	choose.ConnectClicked(func() { p.chooseFile(choose) })
-	p.fileRow.AddSuffix(choose)
+	p.choose = gtk.NewButtonWithLabel("Choose…")
+	p.choose.SetVAlign(gtk.AlignCenter)
+	p.choose.ConnectClicked(func() { p.chooseFile(p.choose) })
+	p.fileRow.AddSuffix(p.choose)
 	img.Add(p.fileRow)
 	page.Add(img)
 
@@ -205,6 +211,10 @@ func (p *screenPage) options() control.ScreenOptions {
 	}
 }
 
+// prepareDelay debounces option changes (e.g. scrolling the frame rate) so
+// only the final value is decoded and encoded.
+const prepareDelay = 250 // ms
+
 // refresh re-prepares the image with the current options in the background
 // and restarts the preview animation.
 func (p *screenPage) refresh() {
@@ -212,11 +222,28 @@ func (p *screenPage) refresh() {
 		return
 	}
 	p.gen++
-	gen, path, opts := p.gen, p.path, p.options()
+	gen := p.gen
 	p.info.SetText("Loading…")
+	glib.TimeoutAdd(prepareDelay, func() bool {
+		if gen == p.gen {
+			p.prepare()
+		}
+		return false
+	})
+}
+
+// prepare saves the current choice and prepares it, unless a prepare is
+// still running; then it runs again when that one finishes.
+func (p *screenPage) prepare() {
+	if p.preparing {
+		p.pending = true
+		return
+	}
+	gen, path, opts := p.gen, p.path, p.options()
 	if err := p.w.ctrl.SaveScreen(state.Screen{Path: path, Fit: opts.Fit, FPS: opts.FPS, MaxFrames: opts.MaxFrames}); err != nil {
 		p.w.toast("Cannot remember the image: " + err.Error())
 	}
+	p.preparing = true
 	go func() {
 		prep, err := control.PrepareScreen(path, opts)
 		var textures []*gdk.MemoryTexture
@@ -228,6 +255,11 @@ func (p *screenPage) refresh() {
 			}
 		}
 		glib.IdleAdd(func() {
+			p.preparing = false
+			if p.pending {
+				p.pending = false
+				p.prepare()
+			}
 			if gen != p.gen {
 				return
 			}
@@ -296,6 +328,9 @@ func (p *screenPage) startUpload() {
 		glib.IdleAdd(func() { p.progress.SetText("Cancelled: restoring a still frame…") })
 	}
 	p.w.setBusy(+1)
+	// the upload sends p.prepared; changing the file or options meanwhile
+	// would show (and remember) a choice that is not what gets uploaded
+	p.setEditable(false)
 
 	go func() {
 		err := p.w.ctrl.UploadScreen(ctx, context.Background(), prep, func(done, total int) {
@@ -310,6 +345,7 @@ func (p *screenPage) startUpload() {
 			p.w.ctrl.OnRecovering = nil
 			p.cancel.SetVisible(false)
 			p.progress.SetVisible(false)
+			p.setEditable(true)
 			p.w.setBusy(-1)
 			var rerr *control.RecoveryError
 			switch {
@@ -324,4 +360,12 @@ func (p *screenPage) startUpload() {
 			}
 		})
 	}()
+}
+
+// setEditable enables or disables choosing a file and changing the options.
+func (p *screenPage) setEditable(on bool) {
+	p.choose.SetSensitive(on)
+	p.fit.SetSensitive(on)
+	p.fps.SetSensitive(on)
+	p.maxFrames.SetSensitive(on)
 }

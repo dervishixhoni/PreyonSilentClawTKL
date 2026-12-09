@@ -21,6 +21,9 @@ import (
 	"github.com/dervishixhoni/PreyonSilentClawTKL/internal/udev"
 )
 
+// version is set at build time with -ldflags "-X main.version=...".
+var version = "dev"
+
 const usage = `preyon - PREYON Silent Claw TKL control (wired USB or 2.4G dongle)
 
 Usage:
@@ -33,12 +36,14 @@ Commands:
   light      set the built-in lighting effect
   settings   set sleep time, key response, Fn mode, key locks
   screen     upload an image or animated GIF to the screen (USB cable only)
+  version    print the version
 
 Global flags:
   -v              print raw packets
   -n              dry run: print packets, send nothing
   -device PATH    force a hidraw node (default: auto-detect)
   -wait DURATION  2.4G: keep retrying until the keyboard wakes (default 60s)
+  -version        print the version
 
 Run 'preyon <command> -h' for command flags.
 `
@@ -50,7 +55,12 @@ func main() {
 	dry := g.Bool("n", false, "")
 	devPath := g.String("device", "", "")
 	wait := g.Duration("wait", 60*time.Second, "")
+	showVersion := g.Bool("version", false, "")
 	g.Parse(os.Args[1:])
+	if *showVersion || g.Arg(0) == "version" {
+		fmt.Println("preyon", version)
+		return
+	}
 	if g.NArg() == 0 {
 		g.Usage()
 		os.Exit(2)

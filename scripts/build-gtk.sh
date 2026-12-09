@@ -7,7 +7,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-version="${1:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
+version="${1:-$(git describe --tags --match 'v*' --always --dirty 2>/dev/null || echo dev)}"
 name="preyon-gtk-${version}-linux-amd64"
 out="dist/${name}"
 
@@ -15,7 +15,7 @@ rm -rf "${out}" "dist/${name}.tar.gz"
 mkdir -p "${out}"
 
 CGO_ENABLED=1 GOOS=linux GOARCH=amd64 \
-	go build -trimpath -ldflags="-s -w" -o "${out}/preyon-gtk" ./cmd/preyon-gtk
+	go build -trimpath -ldflags="-s -w -X main.version=${version}" -o "${out}/preyon-gtk" ./cmd/preyon-gtk
 
 cp data/io.github.dervishixhoni.Preyon.desktop data/io.github.dervishixhoni.Preyon.svg README.md LICENSE "${out}/"
 
