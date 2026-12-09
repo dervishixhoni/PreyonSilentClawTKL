@@ -1,0 +1,103 @@
+name: Dependency & Security Maintenance
+
+# Weekly: scan with govulncheck, verify every available update (Go modules, Go toolchain,
+# gotk4 at its default branch, GitHub Actions, container images) with scripts/check.sh, ship all
+# passing updates in one PR that is merged once the build workflow passes, then tag the next
+# patch version, which publishes the release (CI-only updates are merged without a release).
+#
+# Secret MAINTENANCE_TOKEN (fine-grained PAT on this repo: Contents, Workflows and Pull requests
+# read/write) opens and merges the PR and pushes the tag, so the build workflow runs for them;
+# without it, workflow file updates are held back and the build workflow is dispatched instead.
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Run scan and discovery without creating PRs, issues, merges or tags'
+        required: false
+        default: false
+        type: boolean
+
+# Never cancel a run midway: it may be force-pushing the update branch, merging or tagging.
+concurrency:
+  group: dependency-maintenance
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: write  # dispatch and read the build workflow
+
+jobs:
+  maintenance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    # same image as the build workflow's gtk job, so the GTK app can be checked
+    container: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+    outputs:
+      attention: ${{ steps.run_maintenance.outputs.attention }}
+    env:
+      GOMODCACHE: /tmp/preyon-go/mod
+      GOCACHE: /tmp/preyon-go/build
+    steps:
+      - name: Install tools
+        run: dnf install -y gcc git gh python3 tar gzip gtk4-devel libadwaita-devel
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.MAINTENANCE_TOKEN || github.token }}
+
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /tmp/preyon-go # shared with the build workflow's gtk job: the GTK bindings compile slowly
+          key: go-gtk-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-gtk-
+
+      - name: Install govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Test the maintenance script
+        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+
+      - name: Run dependency maintenance & govulncheck
+        id: run_maintenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAINTENANCE_TOKEN: ${{ secrets.MAINTENANCE_TOKEN }}
+          DRY_RUN: ${{ github.event.inputs.dry_run == 'true' }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          ARGS=""
+          if [ "$DRY_RUN" = "true" ]; then
+            ARGS="--dry-run"
+          fi
+          python3 .github/scripts/dependency_maintenance.py $ARGS
+
+  # Fails the run (and sends GitHub's failure notification) when the scan was incomplete or the
+  # update PR could not be merged or released, instead of reporting a clean result.
+  report-attention:
+    needs: maintenance
+    if: always() && needs.maintenance.outputs.attention == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Flag run for attention
+        run: |
+          echo "::error::Dependency maintenance needs attention; see the maintenance job summary."
+          exit 1
