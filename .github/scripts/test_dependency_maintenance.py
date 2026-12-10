@@ -163,6 +163,18 @@ class DependencyMaintenanceTests(unittest.TestCase):
         self.assertIn(["git", "push", "origin", "refs/tags/v2.1.2"], calls)
         self.assertFalse(any(c[:2] == ["gh", "workflow"] for c in calls))
 
+    def test_wait_for_cache_warming_waits_until_every_warm_job_completed(self):
+        env = {"WARM_JOBS": "gtk-warm arch-warm", "GITHUB_RUN_ID": "1", "GITHUB_REPOSITORY": "o/r"}
+        procs = [
+            subprocess.CompletedProcess([], 0, stdout="gtk-warm\tcompleted\narch-warm\tqueued\n", stderr=""),
+            subprocess.CompletedProcess([], 0, stdout="gtk-warm\tcompleted\narch-warm\tcompleted\n", stderr=""),
+        ]
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(dependency_maintenance, "run_cmd", side_effect=procs) as run, \
+                mock.patch.object(dependency_maintenance.time, "sleep"):
+            dependency_maintenance.wait_for_cache_warming()
+        self.assertEqual(2, run.call_count)
+
 
 if __name__ == "__main__":
     os.chdir(os.path.dirname(os.path.abspath(__file__)))

@@ -688,6 +688,29 @@ def wait_for_ci(branch: str, head_sha: str, event: str, timeout_s: int = 150 * 6
     return False, f"timed out waiting for `{CI_WORKFLOW_FILE}` on {head_sha[:7]}"
 
 
+def wait_for_cache_warming(timeout_s: int = 60 * 60, poll_s: int = 30) -> None:
+    """
+    Waits for this run's WARM_JOBS (space-separated job names). They compile the `--plan` update
+    and save the CI caches for it under main, so the update PR's checks restore them instead of
+    compiling from scratch. Their result does not matter: CI checks the PR either way.
+    """
+    names = set(os.environ.get("WARM_JOBS", "").split())
+    run_id = os.environ.get("GITHUB_RUN_ID")
+    repo = os.environ.get("GITHUB_REPOSITORY")
+    if not names or not run_id or not repo:
+        return
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        proc = run_cmd(
+            ["gh", "api", f"repos/{repo}/actions/runs/{run_id}/jobs", "--jq", '.jobs[] | [.name, .status] | @tsv'],
+            check=False,
+        )
+        done = {line.split("\t")[0] for line in proc.stdout.splitlines() if line.endswith("\tcompleted")}
+        if proc.returncode == 0 and names <= done:
+            return
+        time.sleep(poll_s)
+
+
 def merge_pr(pr_num: int, branch: str, base_branch: str, checked_sha: str) -> tuple[bool, str]:
     """
     Merges by fast-forwarding `base_branch` to `checked_sha`, the commit CI passed on (GitHub then
@@ -853,6 +876,10 @@ def attach_vulnerabilities(
 def main() -> int:
     parser = argparse.ArgumentParser(description=f"{PROJECT_NAME} periodic dependency & security check")
     parser.add_argument("--dry-run", action="store_true", help="Scan and report only without opening PRs")
+    parser.add_argument(
+        "--plan", action="store_true",
+        help="Apply every Go module and toolchain update to the working tree, unverified and uncommitted, and exit",
+    )
     parser.add_argument("--workflows-dir", default=".github/workflows", help="Path to workflows directory")
     args = parser.parse_args()
 
@@ -863,6 +890,17 @@ def main() -> int:
     maintenance_token = os.environ.get("MAINTENANCE_TOKEN") or None
     has_maintenance_token = bool(maintenance_token)
     toolchain = go_mod_info().get("Toolchain") or "go"
+
+    if args.plan:
+        # The update this run will most likely ship (it is usually verified in full), applied so
+        # the warm-up jobs can build their CI caches for it while this run verifies it.
+        candidates, _ = scan_go_modules()
+        branch_candidate, _ = scan_branch_tracked(gh_token)
+        tc_candidate, _ = scan_toolchain()
+        candidates += [c for c in (branch_candidate, tc_candidate) if c]
+        if apply_updates_clean(candidates) is not None:
+            reset_working_tree()
+        return 0
 
     # 1. Vulnerabilities
     vulns, osvs, vuln_complete = run_govulncheck()
@@ -960,6 +998,7 @@ def main() -> int:
         if held:
             body += "\nHeld back (see the `action-needed` issue): " + ", ".join(f"`{h.candidate.display_name}`" for h in held) + "\n"
         labels = ["dependencies", "automated"] + (["security"] if has_security else [])
+        wait_for_cache_warming()
         pr_num = upsert_pr(UPDATE_BRANCH, base_branch, title, body, labels, maintenance_token)
         run_cmd(["git", "checkout", base_branch], check=True)
 
