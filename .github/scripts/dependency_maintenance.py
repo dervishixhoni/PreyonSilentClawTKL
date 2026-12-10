@@ -656,9 +656,9 @@ def upsert_pr(branch: str, base_branch: str, title: str, body: str, labels: list
 
 def wait_for_ci(branch: str, head_sha: str, event: str, timeout_s: int = 150 * 60, poll_s: int = 30) -> tuple[bool, str]:
     """
-    Waits for the build workflow's `event` run on `head_sha`, dispatching it first for
-    `workflow_dispatch` (used when the PR was opened with GITHUB_TOKEN, whose pull_request
-    runs are not started).
+    Waits for the build workflow's `event` run on `head_sha` (a PR's `pull_request` run, or
+    `push` for the merged commit on main), dispatching it first for `workflow_dispatch` (used
+    when the PR was opened with GITHUB_TOKEN, whose pull_request runs are not started).
     """
     if event == "workflow_dispatch":
         dispatch = run_cmd(["gh", "workflow", "run", CI_WORKFLOW_FILE, "--ref", branch], check=False)
@@ -979,7 +979,15 @@ def main() -> int:
                              f"CI passed but the automatic merge failed. Rebase onto `{base_branch}` (the next run does this) or merge by hand.\n\n```text\n{merge_err}\n```"], check=False)
                 else:
                     notes.append(f"- Merged PR #{pr_num} with {len(passing)} update(s).")
-                    if releases:
+                    # Tag only once main's build of the merge has passed: that build also saves the
+                    # caches under main, which the tag build then restores instead of compiling from
+                    # scratch. A push made with GITHUB_TOKEN starts no main build, so nothing to wait for.
+                    main_ok, main_info = True, ""
+                    if releases and has_maintenance_token:
+                        main_ok, main_info = wait_for_ci(base_branch, head_sha, "push")
+                    if releases and not main_ok:
+                        attention.append(f"Not released: the `{base_branch}` build of {head_sha[:7]} did not pass ({main_info}).")
+                    elif releases:
                         tag, err = release(head_sha, has_maintenance_token)
                         if err:
                             attention.append(f"Could not release `{tag}`: {err}")

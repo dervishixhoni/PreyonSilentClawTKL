@@ -42,9 +42,10 @@ jobs:
     env:
       GOMODCACHE: /tmp/preyon-go/mod
       GOCACHE: /tmp/preyon-go/build
+      GOFLAGS: -trimpath # the same flags as the gtk build job, so its cache is reused
     steps:
       - name: Install tools
-        run: dnf install -y gcc git gh python3 tar gzip gtk4-devel libadwaita-devel
+        run: dnf install -y --setopt=install_weak_deps=False gcc git gh python3 tar gzip zstd gtk4-devel libadwaita-devel
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
