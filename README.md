@@ -172,7 +172,7 @@ More detail is in the package docs of `internal/kb` and `internal/screen`.
 
 ## Automated maintenance
 
-`.github/workflows/dependency-maintenance.yml` runs every Monday at 06:00 UTC (or by hand, with a
+`.github/workflows/dependency-maintenance.yml` runs every Monday at 05:23 UTC (or by hand, with a
 dry-run option):
 
 - scans every package with `govulncheck`, including the Go standard library;
